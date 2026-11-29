@@ -222,6 +222,41 @@ const CSS = `
   .edit-source mark { background: #ffd33d88; color: inherit; }
   .edit-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.8rem; }
   .edit-gap { flex: 1; }
+  /* A note in its dialog: under the words, the note as it will look on the page (.edit-shown),
+     as wide as the page's text where the window has the room for it. */
+  .edit-dialog.noting { width: min(calc(760px + 2rem + 2px), calc(100vw - 2rem)); }
+  .edit-shown { max-height: 40vh; overflow: auto; margin-bottom: 0.6rem; }
+  .edit-shown:empty::before { content: "What you write is shown here as it will look on the page.";
+                              color: #888; }
+  .edit-shown > :first-child { margin-top: 0; }
+  .edit-shown > :last-child { margin-bottom: 0; }
+  /* (it is not the note of the page, which a click opens, and has nothing to click) */
+  :root[data-edit] .edit-shown :is(details.mine, .alert, .math[data-i]),
+  :root[data-edit] .edit-shown :is(details.mine, .alert, .math[data-i]):hover { cursor: auto; outline: none; }
+  .edit-shown summary { cursor: auto; }
+  /* "Full page": the dialog is the whole window, the words above the note as it will look,
+     which share its height. In a wide window they stand side by side, each as high as the
+     window, the note as wide as the page's text. */
+  .edit-dialog.full { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none;
+                      margin: 0; border: 0; border-radius: 0; }
+  .edit-dialog.full form { display: grid; height: 100%; column-gap: 1rem;
+                           grid-template: "head" auto "title" auto "body" minmax(5rem, 2fr)
+                                          "shown" minmax(5rem, 3fr) "marker" auto "error" auto
+                                          "actions" auto / minmax(0, 1fr); }
+  .edit-dialog.full h2 { grid-area: head; }
+  .edit-dialog.full .edit-title { grid-area: title; }
+  .edit-dialog.full textarea[name="body"] { grid-area: body; resize: none; }
+  .edit-dialog.full .edit-shown { grid-area: shown; max-height: none; width: 100%; max-width: 760px;
+                                  justify-self: center; }
+  .edit-dialog.full .edit-marker { grid-area: marker; }
+  .edit-dialog.full .edit-error { grid-area: error; }
+  .edit-dialog.full .edit-actions { grid-area: actions; }
+  @media (min-width: 1200px) {
+    .edit-dialog.full form { grid-template: "head head" auto "title shown" auto "body shown" minmax(0, 1fr)
+                                            "marker marker" auto "error error" auto
+                                            "actions actions" auto / minmax(22rem, 1fr) minmax(0, 760px); }
+    .edit-dialog.full .edit-shown { margin: 0.3rem 0 0.6rem; }
+  }
   /* Your own notes (<details class="mine">) stand out from the book's text. */
   details.mine { border-color: var(--a-note); }
   details.mine > summary { color: var(--a-note); }
@@ -285,9 +320,15 @@ const KATEX = "https://cdn.jsdelivr.net/npm/katex@0.16.47/dist";
 // The page's math script: it sets every formula, and fits the displayed ones to the width
 // they have (see its "Fitting" part). String.raw keeps its backslashes as written; it must
 // not use a backtick or a dollar sign before a brace.
+//
+// It starts with the page where the page has formulas. A page that has none gets the script
+// without KaTeX (MATH_LATER): the editing tools fetch KaTeX when a note with a formula is
+// first shown in its dialog, and start the script then. What it leaves for them is
+// window.mdMath: set(root) sets the formulas that were put into the page under "root" and
+// fits them to the width they have there, fit() fits all formulas again.
 const MATH_SCRIPT = String.raw`
-    document.addEventListener("DOMContentLoaded", function () {
-      if (!window.katex) return; // CDN unreachable: the TeX source stays visible
+    function mdMathStart() {
+      if (window.mdMath || !window.katex) return; // CDN unreachable: the TeX source stays visible
 
       // ---- Setting the formulas -------------------------------------------------------------
       // An equation's number stands in an element of its own beside the formula, so that the
@@ -301,42 +342,48 @@ const MATH_SCRIPT = String.raw`
           console.error(e);
         }
       }
-      var all = document.querySelectorAll(".math");
-      for (var k = 0; k < all.length; k++) {
-        var el = all[k];
-        var display = el.classList.contains("display");
-        var src = el.textContent;
-        var tex = src.slice(Number(el.dataset.open), src.length - Number(el.dataset.close)).trim();
-        if (!display) { set(el, tex, false); continue; }
-        // The number: written behind the equation as text (pdf2md does: GitHub breaks an
-        // equation with a \tag into a column of symbols), or as a \tag at its end.
-        var m = /\\qquad \\text\{\(([^{}]*)\)\}$/.exec(tex) || /\\tag\{([^{}]*)\}$/.exec(tex);
-        var num = null;
-        if (m && tex.slice(0, m.index).indexOf("\\tag") < 0) {
-          num = m[1];
-          tex = tex.slice(0, m.index).trim();
-        } else if (tex.indexOf("\\tag") >= 0) {
-          set(el, tex, true); // tags of its own making: KaTeX's business
-          continue;
-        }
-        el.textContent = "";
-        var body = document.createElement("span");
-        body.className = "eq-body";
-        el.appendChild(body);
-        set(body, tex, true);
-        if (num !== null) {
-          var no = document.createElement("span");
-          no.className = "eqno";
-          el.appendChild(no);
-          try {
-            katex.render("\\text{(" + num.replace(/[\\{}$&#^_%~]/g, "\\$&") + ")}", no, { throwOnError: true });
-          } catch (e) {
-            no.textContent = "(" + num + ")";
+      // Sets the formulas under "root"; the displayed ones, which are fitted, are returned.
+      function setAll(root) {
+        var added = [];
+        var all = root.querySelectorAll(".math");
+        for (var k = 0; k < all.length; k++) {
+          var el = all[k];
+          var display = el.classList.contains("display");
+          var src = el.textContent;
+          var tex = src.slice(Number(el.dataset.open), src.length - Number(el.dataset.close)).trim();
+          if (!display) { set(el, tex, false); continue; }
+          // The number: written behind the equation as text (pdf2md does: GitHub breaks an
+          // equation with a \tag into a column of symbols), or as a \tag at its end.
+          var m = /\\qquad \\text\{\(([^{}]*)\)\}$/.exec(tex) || /\\tag\{([^{}]*)\}$/.exec(tex);
+          var num = null;
+          if (m && tex.slice(0, m.index).indexOf("\\tag") < 0) {
+            num = m[1];
+            tex = tex.slice(0, m.index).trim();
+          } else if (tex.indexOf("\\tag") >= 0) {
+            set(el, tex, true); // tags of its own making: KaTeX's business
+            continue;
           }
-          el.classList.add("numbered");
+          el.textContent = "";
+          var body = document.createElement("span");
+          body.className = "eq-body";
+          el.appendChild(body);
+          set(body, tex, true);
+          if (num !== null) {
+            var no = document.createElement("span");
+            no.className = "eqno";
+            el.appendChild(no);
+            try {
+              katex.render("\\text{(" + num.replace(/[\\{}$&#^_%~]/g, "\\$&") + ")}", no, { throwOnError: true });
+            } catch (e) {
+              no.textContent = "(" + num + ")";
+            }
+            el.classList.add("numbered");
+          }
+          added.push({ el: el, body: body, no: num !== null ? el.lastChild : null, tex: tex, shown: tex });
         }
-        displays.push({ el: el, body: body, no: num !== null ? el.lastChild : null, tex: tex, shown: tex });
+        return added;
       }
+      displays = setAll(document);
 
       // ---- Reading a formula ----------------------------------------------------------------
       var REL = {};
@@ -686,6 +733,8 @@ const MATH_SCRIPT = String.raw`
       // to do, so that a long chapter does not hold up reading on a slow phone.
       function fitAll() {
         queue = [];
+        // (what was shown in a dialog and is gone with it is forgotten)
+        displays = displays.filter(function (d) { return d.el.isConnected; });
         displays.forEach(function (d) {
           var wide = d.el.clientWidth;
           if (wide === 0) return; // not shown (in a note that is folded)
@@ -736,12 +785,24 @@ const MATH_SCRIPT = String.raw`
         if (pending < 0) window.cancelIdleCallback(-pending); else clearTimeout(pending);
         slice();
       }, { passive: true });
-      if (!displays.length) return;
       var timer = 0;
       function later() {
         clearTimeout(timer);
         timer = setTimeout(fitAll, 150);
       }
+      // For what is put into the page afterwards (a note, shown in its dialog as it will
+      // look): its formulas are set, and the displayed ones fitted at once to their place.
+      window.mdMath = {
+        set: function (root) {
+          setAll(root).forEach(function (d) {
+            displays.push(d);
+            var wide = d.el.clientWidth;
+            if (wide > 0) apply(d, plan(d, wide, d.no ? d.no.offsetWidth : 0));
+          });
+          ruler.textContent = "";
+        },
+        fit: later
+      };
       // The widths are those of KaTeX's fonts: not before they are there. (Laying the page
       // out makes the browser fetch them; fonts that come later are fitted to again.)
       void document.body.offsetWidth;
@@ -758,11 +819,15 @@ const MATH_SCRIPT = String.raw`
         // (a note that is opened shows formulas that had no width before)
         document.addEventListener("toggle", later, true);
       });
-    });
+    }
+    document.addEventListener("DOMContentLoaded", mdMathStart);
 `;
 const KATEX_HEAD = `
   <link rel="stylesheet" href="${KATEX}/katex.min.css">
   <script defer src="${KATEX}/katex.min.js"></script>
+  <script>${MATH_SCRIPT}</script>`;
+// (for a page that has no formula but can be edited: see MATH_SCRIPT)
+const MATH_LATER = `
   <script>${MATH_SCRIPT}</script>`;
 
 // highlight.js colors fenced code that declares a language (```ts, ```python, ...).
@@ -1374,6 +1439,7 @@ const browseDialog = (dir: string) => `<button class="browse-toggle" type="butto
 //    formulas and formatting), and the tag can be given a style;
 //  - "Note" and "Warning" add <details class="mine"> or > [!WARNING] after the paragraph of
 //    the selected words (or after an equation, from its dialog), with an optional ✎ marker;
+//    the dialog shows the note under its words as it will look, and can fill the window;
 //  - clicking one of those notes, or any alert box, opens its Markdown to change or delete it:
 //    anywhere in it, also on an equation or a fix that it holds;
 //  - 🔬 shows the Markdown of whatever is selected (words, formatting, formulas), unchanged;
@@ -1606,6 +1672,7 @@ const EDIT_HEAD = String.raw`
         // The dialog with these fields; save(form) gives what to send (nothing: no change)
         // or throws what is wrong. Ctrl+Enter saves, Esc cancels.
         function ask(title, fields, extra, save) {
+          dialog.className = "edit-dialog";
           dialog.innerHTML =
             '<form><h2>' + title + '</h2>' + fields + '<p class="edit-error" role="alert"></p>' +
             '<div class="edit-actions">' + extra + '<span class="edit-gap"></span>' +
@@ -1762,15 +1829,104 @@ const EDIT_HEAD = String.raw`
           if (undo) undo.addEventListener("click", () => { area.value = got.was; styling.value = ""; form.requestSubmit(); });
         }
 
+        // What a dialog showed is gone with it: a note shown in it is no note of the page.
+        dialog.addEventListener("close", () => {
+          if (dialog.open) return; // (closed for the next one, which is open already)
+          dialog.textContent = "";
+          dialog.className = "edit-dialog";
+        });
+
+        // KaTeX and the page's way of setting formulas (see MATH_SCRIPT), fetched now if
+        // the page had no formula of its own. Nothing, if it can't be had: the TeX stays.
+        let fetching = null;
+        function mathTools() {
+          if (window.mdMath) return Promise.resolve(window.mdMath);
+          if (!fetching) fetching = new Promise((done) => {
+            const from = dialog.dataset.katex;
+            const css = document.createElement("link"), js = document.createElement("script");
+            css.rel = "stylesheet";
+            css.href = from + "/katex.min.css";
+            js.src = from + "/katex.min.js";
+            js.onload = () => { if (window.mdMathStart) window.mdMathStart(); done(window.mdMath || null); };
+            js.onerror = () => { fetching = null; js.remove(); css.remove(); done(null); };
+            document.head.append(css, js);
+          });
+          return fetching;
+        }
+
+        // A note's dialog shows the note under its words as it will look on the page, a
+        // moment after each change: the server renders it, as it does the page (see
+        // previewNote), and its formulas are set as the page's are. what(): the note as it
+        // would be saved. "Full page" gives the words and the note the whole window, side by
+        // side where it is wide; that is kept for the next note. Esc leaves the full page
+        // before it cancels, so that what was written isn't lost to one key.
+        const FULL = "md-edit-full";
+        function fill(on) {
+          dialog.classList.toggle("full", on);
+          const button = dialog.querySelector(".edit-full");
+          if (button) button.textContent = on ? "Leave full page" : "Full page";
+          if (window.mdMath) window.mdMath.fit(); // (the note is as wide as its place)
+        }
+        dialog.addEventListener("cancel", (e) => {
+          if (dialog.classList.contains("full")) { e.preventDefault(); fill(false); }
+        });
+        const SHOWN = '<div class="edit-shown" aria-label="The note as it will look" aria-live="off"></div>';
+        const FULL_BUTTON = '<button type="button" class="edit-full" title="Give the words, and the note as it will look, the whole window">Full page</button>';
+        function showing(form, what) {
+          const area = form.elements.body, shown = form.querySelector(".edit-shown");
+          dialog.classList.add("noting");
+          let full = false;
+          try { full = !!localStorage.getItem(FULL); } catch {}
+          fill(full);
+          form.querySelector(".edit-full").addEventListener("click", () => {
+            const on = !dialog.classList.contains("full");
+            try { localStorage.setItem(FULL, on ? "1" : ""); } catch {}
+            fill(on);
+            area.focus();
+          });
+          // (in the dialog a link leads nowhere, and the note's title doesn't fold it)
+          shown.addEventListener("click", (e) => {
+            if (e.target.closest("a, summary")) { e.preventDefault(); e.stopPropagation(); }
+          });
+          let timer = 0, asked = 0;
+          async function show() {
+            const n = ++asked;
+            const note = what();
+            if (!note.body.trim()) { shown.textContent = ""; return; }
+            let got, math = null;
+            try {
+              got = await send(Object.assign({ op: "preview" }, note));
+              if (got.math) math = await mathTools();
+            } catch { return; } // (the note stays as it was last shown)
+            if (n !== asked || !form.isConnected) return;
+            // What is being written stays in sight: the end of the note while words are
+            // added to it, else the part that was shown.
+            const top = shown.scrollTop, atEnd = !area.value.slice(area.selectionEnd).trim();
+            shown.innerHTML = got.html;
+            for (const el of shown.querySelectorAll("details.mine[data-by]")) {
+              const title = el.querySelector(":scope > summary");
+              if (title) title.dataset.by = el.dataset.by;
+            }
+            if (math) math.set(shown);
+            if (window.hljs) {
+              for (const el of shown.querySelectorAll('pre code[class*="language-"]')) hljs.highlightElement(el);
+            }
+            shown.scrollTop = atEnd ? shown.scrollHeight : top;
+          }
+          form.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(show, 200); });
+          show();
+        }
+
         // kind: "note" (collapsible) or "warning" (a box). markAfter: what a ✎ marker would
         // follow ("" if there can't be one).
         function openNote(kind, where, markAfter) {
           const note = kind === "note";
           const form = ask(note ? "Add a note" : "Add a warning",
-            (note ? '<label>Title<input type="text" name="title" value="My note"></label>' : "") +
+            (note ? '<label class="edit-title">Title<input type="text" name="title" value="My note"></label>' : "") +
             '<textarea name="body" rows="6" aria-label="Your words (Markdown, with $math$)" placeholder="Your words (Markdown, with $math$)"></textarea>' +
-            (note && markAfter ? '<label><input type="checkbox" name="marker">Put a ✎ marker after ' + markAfter + ', linked to the note</label>' : ""),
-            "",
+            SHOWN +
+            (note && markAfter ? '<label class="edit-marker"><input type="checkbox" name="marker">Put a ✎ marker after ' + markAfter + ', linked to the note</label>' : ""),
+            FULL_BUTTON,
             (f) => {
               const body = f.elements.body.value.trim();
               if (!body) throw new Error("Write something first.");
@@ -1779,6 +1935,7 @@ const EDIT_HEAD = String.raw`
               return { op: "note", where, kind, body, marker, title: note ? f.elements.title.value.trim() : "" };
             });
           if (form.elements.marker) { try { form.elements.marker.checked = !!localStorage.getItem(MARK); } catch {} }
+          showing(form, () => ({ kind, body: form.elements.body.value, title: note ? form.elements.title.value.trim() : "" }));
           form.elements.body.focus();
         }
 
@@ -1796,9 +1953,9 @@ const EDIT_HEAD = String.raw`
           const heading = el.querySelector(".alert-title");
           const name = mine || !heading ? "note" : heading.textContent.trim().toLowerCase();
           const form = ask("Change this " + name,
-            (mine ? '<label>Title<input type="text" name="title"></label>' : "") +
-            '<textarea name="body" rows="8" aria-label="Your words (Markdown, with $math$)"></textarea>',
-            '<button type="button" class="edit-delete">Delete</button>',
+            (mine ? '<label class="edit-title">Title<input type="text" name="title"></label>' : "") +
+            '<textarea name="body" rows="8" aria-label="Your words (Markdown, with $math$)"></textarea>' + SHOWN,
+            FULL_BUTTON + '<button type="button" class="edit-delete">Delete</button>',
             (f) => {
               if (f.dataset.remove) return { op: "renote", where: { note }, remove: true };
               const body = f.elements.body.value.trim();
@@ -1809,6 +1966,10 @@ const EDIT_HEAD = String.raw`
             });
           if (mine) form.elements.title.value = got.title;
           form.elements.body.value = got.body;
+          showing(form, () => {
+            const title = mine ? form.elements.title.value.trim() : "";
+            return { where: { note }, body: form.elements.body.value, title, sameTitle: title === got.title };
+          });
           form.elements.body.focus();
           // Deleting takes a second press, since what you wrote is gone for good.
           const del = form.querySelector(".edit-delete");
@@ -1982,7 +2143,7 @@ const editTools = (checklist: boolean) => `<button class="edit-toggle" type="but
   ${checklist ? '<a href="check-equations.md" title="The equations most worth comparing with the book">Equations to check</a>' : ""}
   <span class="edit-msg" aria-live="polite"></span>
 </div>
-<dialog class="edit-dialog" aria-label="Edit"></dialog>
+<dialog class="edit-dialog" aria-label="Edit" data-katex="${KATEX}"></dialog>
 `;
 
 // Its HTML never changes (the page shows it by setting data-back on <html>), so live reload's
@@ -2198,7 +2359,7 @@ function page(
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(title)}</title>
   <link rel="icon" type="image/svg+xml" href="${opts.book ? bookIconUrl(opts.book) : ICON_URL}">
-  <style>${CSS}</style>${THEME_HEAD}${PDF_HEAD}${opts.place ? PLACE_HEAD : ""}${opts.live ? liveHead(opts.live, opts.dir) : ""}${opts.browse ? BROWSE_HEAD : ""}${opts.edit ? EDIT_HEAD : ""}${opts.math ? KATEX_HEAD : ""}${opts.code ? HLJS_HEAD : ""}
+  <style>${CSS}</style>${THEME_HEAD}${PDF_HEAD}${opts.place ? PLACE_HEAD : ""}${opts.live ? liveHead(opts.live, opts.dir) : ""}${opts.browse ? BROWSE_HEAD : ""}${opts.edit ? EDIT_HEAD : ""}${opts.math ? KATEX_HEAD : opts.edit ? MATH_LATER : ""}${opts.code ? HLJS_HEAD : ""}
 </head>
 <body>
 ${body}
@@ -3538,6 +3699,21 @@ async function nextMineId(file: string): Promise<number> {
 const NOTE_BY = /<!-- mdBun:note((?: [a-z]+="[^"]*")*) -->/;
 const noteBy = (me: string) => `<!-- mdBun:note by="${markAttr(me)}" -->`;
 
+/** A note of the reader's own or a warning as the file writes it; id: ` id="mine-3"`, or "". */
+function noteText(kind: unknown, title: unknown, body: string, me: string, id: string): string {
+  if (kind === "note") {
+    const name = (String(title ?? "").trim() || "My note").replace(/\s+/g, " ").replace(/</g, "&lt;");
+    return (
+      `<details class="mine" data-by="${toAttr(me)}"${id}>\n<summary>${name.startsWith("✎") ? name : "✎ " + name}</summary>\n\n` +
+      `${body}\n\n</details>`
+    );
+  }
+  if (kind === "warning") {
+    return "> [!WARNING]\n" + body.split(/\r?\n/).map((l) => (l.trim() ? "> " + l : ">")).join("\n") + "\n> " + noteBy(me);
+  }
+  throw new EditError("Unknown kind of note.");
+}
+
 async function editNote(src: string, edit: any, file: string, me: string): Promise<string> {
   const { start, end: found } = locate(src, edit.where);
   // (behind a formula's own marks: pdf2md's of its picture, and ours of a change)
@@ -3553,24 +3729,14 @@ async function editNote(src: string, edit: any, file: string, me: string): Promi
     throw new EditError("A marker can't be put inside code. Untick it, or select other words.");
   }
 
-  let note: string;
+  let id = "";
   let mark = "";
-  if (edit.kind === "note") {
-    const title = (String(edit.title ?? "").trim() || "My note").replace(/\s+/g, " ").replace(/</g, "&lt;");
-    let id = "";
-    if (marker) {
-      const n = await nextMineId(file);
-      id = ` id="mine-${n}"`;
-      mark = `<sup>[✎](#mine-${n})</sup>`;
-    }
-    note =
-      `<details class="mine" data-by="${toAttr(me)}"${id}>\n<summary>${title.startsWith("✎") ? title : "✎ " + title}</summary>\n\n` +
-      `${body}\n\n</details>`;
-  } else if (edit.kind === "warning") {
-    note = "> [!WARNING]\n" + body.split(/\r?\n/).map((l) => (l.trim() ? "> " + l : ">")).join("\n") + "\n> " + noteBy(me);
-  } else {
-    throw new EditError("Unknown kind of note.");
+  if (marker) {
+    const n = await nextMineId(file);
+    id = ` id="mine-${n}"`;
+    mark = `<sup>[✎](#mine-${n})</sup>`;
   }
+  const note = noteText(edit.kind, edit.title, body, me, id);
 
   // After the block the place is in: at the next empty line (or the end of the file). A place
   // inside a code block or a table means after the whole of it.
@@ -3669,6 +3835,25 @@ function peekNote(src: string, edit: any) {
   return { was, title, body };
 }
 
+/** A note of the file (see findNote) with the words it is given now, as the file will write it. */
+function noteChanged(note: ReturnType<typeof findNote>, edit: any, me: string): string {
+  const body = String(edit.body ?? "").trim();
+  if (!body) throw new EditError("Write something, or use Delete.");
+  if (note.kind === "mine") {
+    // An unchanged title stays as written in the file, whatever HTML it has.
+    let summary = note.summary;
+    if (!edit.sameTitle) {
+      const title = (String(edit.title ?? "").trim() || "My note").replace(/\s+/g, " ").replace(/</g, "&lt;");
+      summary = title.startsWith("✎") ? title : "✎ " + title;
+    }
+    // (whose it is now: right behind class="mine", where pdf2md looks for the tag's beginning)
+    const head = note.head.replace(new RegExp(BY_ATTR, "g"), "").replace(/^<details class="mine"/, `$& data-by="${toAttr(me)}"`);
+    return `${head}\n<summary>${summary}</summary>\n\n${body}\n\n</details>`;
+  }
+  const quote = note.indent + ">";
+  return note.head + "\n" + body.split(/\r?\n/).map((l) => (l.trim() ? `${quote} ${l}` : quote)).join("\n") + `\n${quote} ${noteBy(me)}`;
+}
+
 function editOldNote(src: string, edit: any, me: string): string {
   const note = findNote(src, edit.where);
   const { span, spans } = note;
@@ -3681,23 +3866,7 @@ function editOldNote(src: string, edit: any, me: string): string {
     const id = note.head.match(/\bid="(mine-\d+)"/)?.[1];
     return id ? out.replaceAll(`<sup>[✎](#${id})</sup>`, "") : out;
   }
-  const body = String(edit.body ?? "").trim();
-  if (!body) throw new EditError("Write something, or use Delete.");
-  let next: string;
-  if (note.kind === "mine") {
-    // An unchanged title stays as written in the file, whatever HTML it has.
-    let summary = note.summary;
-    if (!edit.sameTitle) {
-      const title = (String(edit.title ?? "").trim() || "My note").replace(/\s+/g, " ").replace(/</g, "&lt;");
-      summary = title.startsWith("✎") ? title : "✎ " + title;
-    }
-    // (whose it is now: right behind class="mine", where pdf2md looks for the tag's beginning)
-    const head = note.head.replace(new RegExp(BY_ATTR, "g"), "").replace(/^<details class="mine"/, `$& data-by="${toAttr(me)}"`);
-    next = `${head}\n<summary>${summary}</summary>\n\n${body}\n\n</details>`;
-  } else {
-    const quote = note.indent + ">";
-    next = note.head + "\n" + body.split(/\r?\n/).map((l) => (l.trim() ? `${quote} ${l}` : quote)).join("\n") + `\n${quote} ${noteBy(me)}`;
-  }
+  const next = noteChanged(note, edit, me);
   const out = src.slice(0, span.start) + next + src.slice(span.end);
   // It must still be one note, the same one of the file.
   const after = noteSpans(out, note.kind);
@@ -3706,6 +3875,25 @@ function editOldNote(src: string, edit: any, me: string): string {
     throw new EditError("This can't be saved as one note: it must not contain </details> or a note of its own.");
   }
   return out;
+}
+
+/**
+ * A note as the page will show it, for its dialog to show under the words while they are
+ * written: the Markdown that saving would write (a new note or warning, or the one of the
+ * file that edit.where names, with these words), rendered as a page is. The note is rendered
+ * by itself, so a link or a footnote that the file defines elsewhere is not known to it.
+ */
+function previewNote(src: string, edit: any, me: string) {
+  if (!String(edit.body ?? "").trim()) return { html: "", math: false };
+  const text = edit.where?.note
+    ? noteChanged(findNote(src, edit.where), edit, me)
+    : noteText(edit.kind, edit.title, String(edit.body).trim(), me, "");
+  const { body, math } = renderMarkdown(text);
+  // A note of the reader's own is shown open, and without the id it has for its ✎ marker
+  // (the note on the page under the dialog has that id).
+  const html = body.replace(/<details class="mine"([^>]*)>/, (_, rest: string) =>
+    `<details class="mine"${rest.replace(/\s+id="[^"]*"/, "")} open>`);
+  return { html, math };
 }
 
 // 🔬: the Markdown of the page's selection. Nothing is changed, so the selection may run over
@@ -4161,8 +4349,10 @@ const server = Bun.serve({
         return Response.json({ error: "This file can't be edited." }, { status: 404 });
       }
       try {
-        // Not a change: the Markdown of a note or of the selection, for the page to show.
+        // Not a change: the Markdown of a note or of the selection, or a note as it will look,
+        // for the page to show.
         if (edit.op === "peek") return Response.json(peekNote(await Bun.file(file).text(), edit));
+        if (edit.op === "preview") return Response.json(previewNote(await Bun.file(file).text(), edit, await myName()));
         if (edit.op === "source") return Response.json(peekSource(await Bun.file(file).text(), edit));
         if (edit.op === "fixsource") return Response.json(peekFix(await Bun.file(file).text(), edit, await myName()));
         if (edit.op === "editor") return Response.json(await openEditor(file, await Bun.file(file).text(), edit));
