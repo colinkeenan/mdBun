@@ -223,7 +223,7 @@ const CSS = `
   .edit-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.8rem; }
   .edit-gap { flex: 1; }
   /* TeX in a text box, in colour: an equation's in its dialog, and that of the formulas in a
-     note's words. A text box has one colour, so its letters are not drawn, and the same
+     note's words or in a fix's (the box is named for the text box in it: tex, body, now). A text box has one colour, so its letters are not drawn, and the same
      words stand over it in colour (.edit-ink, see inked), letter on letter: nothing there
      may change a letter's width. The caret and the selection are the box's own. */
   .edit-code { position: relative; margin: 0.3rem 0 0.6rem; }
@@ -232,7 +232,8 @@ const CSS = `
   .edit-code textarea::selection { color: transparent; background: #5b9dff66; }
   .edit-ink { position: absolute; box-sizing: border-box; padding: 0.3rem 0.5rem; overflow: hidden;
               pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; }
-  .edit-code.tex .edit-ink { font-family: ui-monospace, monospace; font-size: 0.9rem; }
+  .edit-code:is(.tex, .now) .edit-ink { font-family: ui-monospace, monospace; font-size: 0.9rem; }
+  .edit-code.now { margin: 0.2rem 0; }
   /* a command; a Greek letter; what lays the formula out (an environment's begin and end,
      the & of a column, the end of a row);
      ^ and _; a number; braces, a comment, and the marks around a formula in Markdown */
@@ -1461,7 +1462,8 @@ const browseDialog = (dir: string) => `<button class="browse-toggle" type="butto
 //  - "Note" and "Warning" add <details class="mine"> or > [!WARNING] after the paragraph of
 //    the selected words (or after an equation, from its dialog), with an optional ✎ marker;
 //    the dialog shows the note under its words as it will look, and can fill the window;
-//  - the TeX that is written in those dialogs is in colour: an equation's, a note's formulas;
+//  - the TeX that is written in those dialogs is in colour: an equation's, and the formulas
+//    in the Markdown of a note or of a fix;
 //  - clicking one of those notes, or any alert box, opens its Markdown to change or delete it:
 //    anywhere in it, also on an equation or a fix that it holds;
 //  - 🔬 shows the Markdown of whatever is selected (words, formatting, formulas), unchanged;
@@ -1847,6 +1849,7 @@ const EDIT_HEAD = String.raw`
           form.querySelector(".edit-styling").addEventListener("click", () => { field.hidden = false; styling.focus(); });
           area.value = got.now;
           area.rows = Math.min(12, Math.max(3, got.now.split("\n").length + 1));
+          inked(area, true);
           area.select();
           const undo = form.querySelector(".edit-undo");
           if (undo) undo.addEventListener("click", () => { area.value = got.was; styling.value = ""; form.requestSubmit(); });
@@ -1906,7 +1909,7 @@ const EDIT_HEAD = String.raw`
         // as its size changes. markdown: the box holds Markdown, else TeX and nothing else.
         function inked(area, markdown) {
           const box = document.createElement("div"), ink = document.createElement("div");
-          box.className = markdown ? "edit-code" : "edit-code tex";
+          box.className = "edit-code " + area.name;
           ink.className = "edit-ink";
           ink.setAttribute("aria-hidden", "true");
           area.replaceWith(box);
