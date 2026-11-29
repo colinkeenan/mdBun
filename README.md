@@ -157,7 +157,7 @@ Pages follow the system's light or dark setting. The ☀️/🌙 button switches
 
 The ✏️ button turns editing on for the tab and shows a bar of buttons. Every change is written to the `.md` file itself; the page then reloads and flashes what changed.
 
-* **Correct an equation**: click it. Its TeX opens with a preview that follows your typing and shows KaTeX's complaint if it cannot be typeset. **Save** or Ctrl+Enter writes it.
+* **Correct an equation**: click it. Its TeX opens [in colour](#tex-in-colour), with a preview that follows your typing and shows KaTeX's complaint if it cannot be typeset. **Save** or Ctrl+Enter writes it.
 * **Fix text**: select what is wrong and press the button. [The dialog](#fixing-text) shows the selection as the file writes it, in Markdown, for you to change. Both dialogs ask what the change is for: [to match the original or to improve it](#to-match-the-original-or-to-improve-it). Words in a table can be fixed the same way, also in the title and the note that pdf2md sets across the top and the foot of a table.
 * **Change or undo a change**: while editing, fixes and changed equations are underlined with dots. Click one: its dialog says [whose change it is and what stood there before](#whose-change-it-is-and-what-it-was), and **Undo** puts that back.
 * **Note**: select words and press the button to add a collapsible note after their paragraph. Tick the box to also put a ✎ marker after the selected words; clicking the marker opens the note.
@@ -175,6 +175,8 @@ The ✏️ button turns editing on for the tab and shows a bar of buttons. Every
 Undo the change, or correct the equation back to what was converted, and the mark or the fix is gone again. pdf2md corrects every displayed equation of the chapter that it converts to the same LaTeX, so a mistake the conversion makes several times needs correcting once. That goes for both forms of math, a block fenced with ```` ```math ```` and one between lines of `$$`. In a folder that pdf2md did not write, an equation is simply corrected where it stands.
 
 Notes and warnings are Markdown and can hold math. While you write one, the dialog shows it under your words as it will look on the page, with its formulas typeset and fitted to the width the note will have. **Full page** gives the words and the note the whole window: one above the other, or side by side in a wide window. The choice is kept for the next note. Esc leaves the full page first and cancels on a second press.
+
+<a id="tex-in-colour"></a>**TeX is in colour where you write it**: all of an equation's in its dialog, and in a note's words the formulas, a displayed one from the moment you open it with `$$` or ```` ```math ````. Commands such as `\frac` are blue, Greek letters purple, numbers green, `^` and `_` amber. What lays a formula out is red: `\begin{…}` and `\end{…}`, the `&` of a column, the `\\` that ends a row. Braces, comments and the marks around a formula are grey. On the page a formula is typeset as before.
 
 To change or remove a note or a warning, click it while editing: anywhere in it, also on an equation in it, which is changed in the note's Markdown. **Delete** has to be pressed twice, since what you wrote is gone for good.
 

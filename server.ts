@@ -222,6 +222,26 @@ const CSS = `
   .edit-source mark { background: #ffd33d88; color: inherit; }
   .edit-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.8rem; }
   .edit-gap { flex: 1; }
+  /* TeX in a text box, in colour: an equation's in its dialog, and that of the formulas in a
+     note's words. A text box has one colour, so its letters are not drawn, and the same
+     words stand over it in colour (.edit-ink, see inked), letter on letter: nothing there
+     may change a letter's width. The caret and the selection are the box's own. */
+  .edit-code { position: relative; margin: 0.3rem 0 0.6rem; }
+  .edit-dialog .edit-code textarea { margin: 0; color: transparent; caret-color: CanvasText; }
+  .edit-code textarea::placeholder { color: #888; }
+  .edit-code textarea::selection { color: transparent; background: #5b9dff66; }
+  .edit-ink { position: absolute; box-sizing: border-box; padding: 0.3rem 0.5rem; overflow: hidden;
+              pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; }
+  .edit-code.tex .edit-ink { font-family: ui-monospace, monospace; font-size: 0.9rem; }
+  /* a command; a Greek letter; what lays the formula out (an environment's begin and end,
+     the & of a column, the end of a row);
+     ^ and _; a number; braces, a comment, and the marks around a formula in Markdown */
+  .tex-k { color: var(--a-note); }
+  .tex-g { color: var(--a-important); }
+  .tex-s { color: var(--a-caution); }
+  .tex-p { color: var(--a-warning); }
+  .tex-n { color: var(--a-tip); }
+  .tex-b, .tex-c, .tex-d { color: #888; }
   /* A note in its dialog: under the words, the note as it will look on the page (.edit-shown),
      as wide as the page's text where the window has the room for it. */
   .edit-dialog.noting { width: min(calc(760px + 2rem + 2px), calc(100vw - 2rem)); }
@@ -245,7 +265,8 @@ const CSS = `
                                           "actions" auto / minmax(0, 1fr); }
   .edit-dialog.full h2 { grid-area: head; }
   .edit-dialog.full .edit-title { grid-area: title; }
-  .edit-dialog.full textarea[name="body"] { grid-area: body; resize: none; }
+  .edit-dialog.full .edit-code { grid-area: body; }
+  .edit-dialog.full .edit-code textarea { height: 100%; resize: none; }
   .edit-dialog.full .edit-shown { grid-area: shown; max-height: none; width: 100%; max-width: 760px;
                                   justify-self: center; }
   .edit-dialog.full .edit-marker { grid-area: marker; }
@@ -1440,6 +1461,7 @@ const browseDialog = (dir: string) => `<button class="browse-toggle" type="butto
 //  - "Note" and "Warning" add <details class="mine"> or > [!WARNING] after the paragraph of
 //    the selected words (or after an equation, from its dialog), with an optional ✎ marker;
 //    the dialog shows the note under its words as it will look, and can fill the window;
+//  - the TeX that is written in those dialogs is in colour: an equation's, a note's formulas;
 //  - clicking one of those notes, or any alert box, opens its Markdown to change or delete it:
 //    anywhere in it, also on an equation or a fix that it holds;
 //  - 🔬 shows the Markdown of whatever is selected (words, formatting, formulas), unchanged;
@@ -1735,6 +1757,7 @@ const EDIT_HEAD = String.raw`
           const error = form.querySelector(".edit-error");
           area.value = tex;
           area.rows = Math.min(16, Math.max(3, tex.split("\n").length + 1));
+          inked(area, false);
           form.elements.to.value = was;
           const told = form.querySelector(".edit-was");
           told.hidden = !by && before == null;
@@ -1836,6 +1859,77 @@ const EDIT_HEAD = String.raw`
           dialog.className = "edit-dialog";
         });
 
+        // TeX in colour, for a text box that it is written in: each kind of thing in a
+        // colour of its own (see .tex-k and the others in the CSS).
+        const esc = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+        const GREEK = new RegExp("^\\\\(?:(?:var)?(?:epsilon|theta|pi|rho|sigma|phi|kappa)|alpha|beta|gamma|delta|zeta|eta|iota|lambda|mu|nu|xi|tau|upsilon|chi|psi|omega|" +
+          "Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega|hbar|ell)$");
+        // 1 a comment, 2 layout, 3 a command of letters, 4 one of a sign, 5 a brace, 6 ^ or _, 7 a number
+        const TEX = /(%[^\n]*)|(\\(?:begin|end)(?![a-zA-Z])\s*\{[^{}\n]*\}|\\\\|&)|(\\[a-zA-Z]+)|(\\[\s\S])|([{}])|([\^_])|(\d+(?:\.\d+)?)/g;
+        function texInk(tex) {
+          let out = "", at = 0;
+          for (const m of tex.matchAll(TEX)) {
+            const kind = m[1] ? "c" : m[2] ? "s" : m[3] ? (GREEK.test(m[3]) ? "g" : "k") : m[4] ? "k" : m[5] ? "b" : m[6] ? "p" : "n";
+            out += esc(tex.slice(at, m.index)) + '<span class="tex-' + kind + '">' + esc(m[0]) + "</span>";
+            at = m.index + m[0].length;
+          }
+          return out + esc(tex.slice(at));
+        }
+        // The same for Markdown: its formulas only, which are the ones the server reads in
+        // it (the dialog has the server's own pattern for them, PROTECT, and its groups).
+        // A displayed formula that is not closed yet, the one being written, is one to the end.
+        let MATH = null;
+        try { MATH = new RegExp(dialog.dataset.math, "gm"); } catch {}
+        const FENCE = "\x60\x60\x60";
+        const mark = (text) => '<span class="tex-d">' + esc(text) + "</span>";
+        function markdownInk(text) {
+          if (!MATH) return esc(text);
+          let out = "", at = 0, last = 0;
+          for (const m of text.matchAll(MATH)) {
+            last = m.index + m[0].length;
+            const math = m[1] || m[2] || m[5] || m[6];
+            if (!math) continue; // (code, a comment: kept as it is)
+            const fenced = math.startsWith(FENCE);
+            const open = fenced ? math.indexOf("\n") + 1 : math.startsWith("$$") || math.startsWith("$\x60") ? 2 : 1;
+            const close = fenced ? math.length - math.lastIndexOf("\n") : open;
+            out += esc(text.slice(at, m.index)) + mark(math.slice(0, open)) +
+              texInk(math.slice(open, math.length - close)) + mark(math.slice(math.length - close));
+            at = m.index + math.length;
+          }
+          const begun = text.slice(last).match(/^[ \t]*\x60\x60\x60math[ \t]*\n|\$\$/m);
+          if (!begun) return out + esc(text.slice(at));
+          const from = last + begun.index + begun[0].length;
+          return out + esc(text.slice(at, last + begun.index)) + mark(begun[0]) + texInk(text.slice(from));
+        }
+        // The text box gets the words over it, in colour (see .edit-ink in the CSS): written
+        // anew with every change, and kept where the box has its own, as it is scrolled and
+        // as its size changes. markdown: the box holds Markdown, else TeX and nothing else.
+        function inked(area, markdown) {
+          const box = document.createElement("div"), ink = document.createElement("div");
+          box.className = markdown ? "edit-code" : "edit-code tex";
+          ink.className = "edit-ink";
+          ink.setAttribute("aria-hidden", "true");
+          area.replaceWith(box);
+          box.append(area, ink);
+          function place() {
+            ink.style.left = area.offsetLeft + area.clientLeft + "px";
+            ink.style.top = area.offsetTop + area.clientTop + "px";
+            ink.style.width = area.clientWidth + "px";
+            ink.style.height = area.clientHeight + "px";
+            ink.scrollTop = area.scrollTop;
+            ink.scrollLeft = area.scrollLeft;
+          }
+          function paint() {
+            // (a last line that is empty has its height only with something after it)
+            ink.innerHTML = (markdown ? markdownInk(area.value) : texInk(area.value)) + "\n";
+            place();
+          }
+          area.addEventListener("input", paint);
+          area.addEventListener("scroll", place);
+          if (window.ResizeObserver) new ResizeObserver(place).observe(area);
+          paint();
+        }
+
         // KaTeX and the page's way of setting formulas (see MATH_SCRIPT), fetched now if
         // the page had no formula of its own. Nothing, if it can't be had: the TeX stays.
         let fetching = null;
@@ -1875,6 +1969,7 @@ const EDIT_HEAD = String.raw`
         function showing(form, what) {
           const area = form.elements.body, shown = form.querySelector(".edit-shown");
           dialog.classList.add("noting");
+          inked(area, true);
           let full = false;
           try { full = !!localStorage.getItem(FULL); } catch {}
           fill(full);
@@ -2143,7 +2238,7 @@ const editTools = (checklist: boolean) => `<button class="edit-toggle" type="but
   ${checklist ? '<a href="check-equations.md" title="The equations most worth comparing with the book">Equations to check</a>' : ""}
   <span class="edit-msg" aria-live="polite"></span>
 </div>
-<dialog class="edit-dialog" aria-label="Edit" data-katex="${KATEX}"></dialog>
+<dialog class="edit-dialog" aria-label="Edit" data-katex="${KATEX}" data-math="${escapeHtml(PROTECT.source)}"></dialog>
 `;
 
 // Its HTML never changes (the page shows it by setting data-back on <html>), so live reload's
