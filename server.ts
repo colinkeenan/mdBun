@@ -88,6 +88,13 @@ const CSS = `
      parts with the pictures between, in a float as wide as the text): the parts are one run
      of words, so the line the first part ends in is filled with the words that follow. */
   .over-page > p { display: inline; }
+  /* A formula in a sentence and what is written right against it are one word: the comma or
+     the bracket behind it does not begin the next line, nor does the bracket before it end
+     one. (A line may be broken on either side of a formula's pieces, whatever stands there:
+     so its last piece is tied to a character that nothing is parted from, and its first
+     likewise where something is written right before the formula. See glue in MATH_SCRIPT.) */
+  .eq-tail, .eq-head { white-space: nowrap; }
+  .eq-tail::after, .eq-head::before { content: "\\2060"; }
 
   /* Footnotes */
   .footnotes { margin-top: 2.5rem; padding-top: 0.5rem; border-top: 1px solid #8885;
@@ -365,6 +372,23 @@ const MATH_SCRIPT = String.raw`
         }
       }
       // Sets the formulas under "root"; the displayed ones, which are fitted, are returned.
+      // A formula in a sentence is tied to what is written right against it (see .eq-tail in
+      // the CSS): its last piece to what follows, and its first piece to what stands before
+      // it, where that is not a space (a space tied to the formula would keep the formula
+      // from beginning a line at all).
+      function wrap(piece, name) {
+        var tie = document.createElement("span");
+        tie.className = name;
+        piece.parentNode.replaceChild(tie, piece);
+        tie.appendChild(piece);
+      }
+      function glue(el) {
+        var html = el.querySelector(".katex-html");
+        if (!html || !html.lastElementChild) return;
+        wrap(html.lastElementChild, "eq-tail");
+        var before = el.previousSibling;
+        if (before && before.nodeType === 3 && /\S$/.test(before.data)) wrap(html.firstElementChild, "eq-head");
+      }
       function setAll(root) {
         var added = [];
         var all = root.querySelectorAll(".math");
@@ -373,7 +397,7 @@ const MATH_SCRIPT = String.raw`
           var display = el.classList.contains("display");
           var src = el.textContent;
           var tex = src.slice(Number(el.dataset.open), src.length - Number(el.dataset.close)).trim();
-          if (!display) { set(el, tex, false); continue; }
+          if (!display) { set(el, tex, false); glue(el); continue; }
           // The number: written behind the equation as text (pdf2md does: GitHub breaks an
           // equation with a \tag into a column of symbols), or as a \tag at its end.
           var m = /\\qquad \\text\{\(([^{}]*)\)\}$/.exec(tex) || /\\tag\{([^{}]*)\}$/.exec(tex);

@@ -273,6 +273,8 @@ The editor is always the one named on your computer, never one named by a page: 
 
 mdBun reads math in four forms: `$…$` and `$$…$$`, and the two that GitHub shows correctly whatever the formula contains, ``$`…`$`` in a sentence and a block fenced with ```` ```math ````. All four look the same in mdBun. A displayed formula can stand in a quote or an alert box too, such as a warning of your own: each of its lines then begins with the quote's `>`, the fences included.
 
+A formula in a sentence stays with what is written right against it: a comma, a full stop or a closing bracket behind it never begins the next line, and an opening bracket before it never ends one.
+
 A displayed formula is fitted to the width it has, so that on a phone it need not be scrolled sideways and never runs into its number. A formula that is too wide is, in this order:
 
 1. broken before its relation signs (`=`, `≈`, `→` and the like), the lines after the first lined up at the sign, its number beside it;
