@@ -903,6 +903,10 @@ const HLJS_HEAD = `
 // trees to the first element that differs (descending into lists, tables, quotes, alerts, etc.
 // so a one-line edit in a long list points at that item, not the whole list). After the reload
 // that element is scrolled into view if it is off-screen, and flashed briefly.
+//
+// A change the page made itself (the ✏️ tools) it does not wait to hear of: once the change is
+// saved the page shows it, by window.mdShowChange, in the same way. What it then hears of
+// that change from the server finds the page as the file has it, and nothing is done.
 const liveHead = (self: string, isDir = false) => `
   <script>
     (() => {
@@ -918,7 +922,9 @@ const liveHead = (self: string, isDir = false) => `
       // Snapshot before KaTeX / highlight.js touch the DOM. This script is listed first in the
       // head, so its DOMContentLoaded listener runs before theirs.
       let pristine = null;
-      document.addEventListener("DOMContentLoaded", () => { pristine = document.body.cloneNode(true); });
+      const snapshot = new Promise((taken) => {
+        document.addEventListener("DOMContentLoaded", () => { pristine = document.body.cloneNode(true); taken(); });
+      });
 
       // Child-index path to the first element that differs between two trees, or null if none.
       function firstDiff(a, b) {
@@ -990,27 +996,41 @@ const liveHead = (self: string, isDir = false) => `
 
       // Reload only for this page's own file, or for a file it embeds (an image).
       // Other tabs may be showing other files; their changes don't concern this page.
-      async function onChange(changed) {
+      // mine: the page made the change itself, and reloads whatever it finds.
+      let turn = 0, mustShow = false;
+      async function onChange(changed, mine) {
         const uses = (el) => {
           try { return decodeURIComponent(new URL(el.src || el.href).pathname) === changed; }
           catch { return false; }
         };
         // A folder listing cares about anything directly inside the folder.
         const inside = IS_DIR && changed.slice(0, changed.lastIndexOf("/")) === SELF;
-        if (!inside && changed !== SELF && ![...document.querySelectorAll("[src], link[href]")].some(uses)) return;
+        const own = inside || changed === SELF;
+        if (!own && ![...document.querySelectorAll("[src], link[href]")].some(uses)) return;
+        if (mine) mustShow = true;
+        // (of two changes one after the other, the later one is looked at, and shows both)
+        const me = ++turn;
+        let target = null, same = false;
+        try {
+          await snapshot;
+          const res = await fetch(location.pathname, { cache: "no-store" });
+          const text = res.ok ? await res.text() : null;
+          if (me !== turn) return;
+          if (text !== null) {
+            target = firstDiff(pristine, new DOMParser().parseFromString(text, "text/html").body);
+            // The page has it already: most edits in a folder don't change its listing, and
+            // a page that showed its own change hears of that change afterwards.
+            same = own && !target;
+          }
+        } catch {}
+        if (same && !mustShow) return;
         try {
           sessionStorage.setItem(SCROLL, String(scrollY));
-          const res = await fetch(location.pathname, { cache: "no-store" });
-          if (res.ok && pristine) {
-            const next = new DOMParser().parseFromString(await res.text(), "text/html");
-            const path = firstDiff(pristine, next.body);
-            // Most edits in a folder don't change its listing; only reload when it did.
-            if (IS_DIR && !path) { sessionStorage.removeItem(SCROLL); return; }
-            if (path) sessionStorage.setItem(TARGET, JSON.stringify(path));
-          }
+          if (target) sessionStorage.setItem(TARGET, JSON.stringify(target));
         } catch {}
         location.reload();
       }
+      window.mdShowChange = () => onChange(SELF, true);
 
       // The server was restarted: reload to pick up the new version.
       function onRestart() {
@@ -1501,7 +1521,8 @@ const browseDialog = (dir: string) => `<button class="browse-toggle" type="butto
 // undo the change: a fix and a changed equation alike.
 // These are the marks pdf2md keeps when it converts a book again. The page only says what to
 // change and where; the server (saveEdit below) finds the place in the file and writes it,
-// and live reload then shows the result.
+// and the page then shows the result: it reloads at the change (see liveHead), without
+// waiting for the server to tell it that the file has changed.
 //
 // Where the selected words are is told by counting: they are the nth of count places those
 // words appear in the page's text. The server counts the same words in the file and only
@@ -1744,7 +1765,8 @@ const EDIT_HEAD = String.raw`
               await send(payload);
               dialog.close();
               say("Saved.");
-              if (toggle.dataset.live !== "1") location.reload(); // live reload does it otherwise
+              // (shown at once, and where it is: see liveHead)
+              if (window.mdShowChange) window.mdShowChange(); else location.reload();
             } catch (err) {
               error.textContent = err.message;
               button.disabled = false;
@@ -2254,7 +2276,7 @@ const EDIT_HEAD = String.raw`
   </script>`;
 
 /** The edit button, the bar it shows, and the dialog; checklist: link to check-equations.md. */
-const editTools = (checklist: boolean) => `<button class="edit-toggle" type="button" data-live="${LIVE_RELOAD ? 1 : 0}" aria-label="Edit: correct equations and text, add notes" title="Edit: correct equations and text, add notes"></button>
+const editTools = (checklist: boolean) => `<button class="edit-toggle" type="button" aria-label="Edit: correct equations and text, add notes" title="Edit: correct equations and text, add notes"></button>
 <div class="edit-bar" role="toolbar" aria-label="Editing">
   <button type="button" data-do="fix" title="Correct what you selected (words, with the formulas among them): where the conversion got it wrong, or where the original did">Fix text</button>
   <button type="button" data-do="note" title="Add a collapsible note of your own after the paragraph of the selected words">Note</button>
@@ -2292,9 +2314,22 @@ function broadcast(message: string) {
 // original, which a watcher on the file itself would lose track of. Edits are debounced so
 // one save triggers one reload, and the changed file's path is sent so each tab can decide
 // whether the change concerns it.
+//
+// A change mdBun writes itself (saveEdit) is announced by it as well, so the other tabs that
+// show the file don't depend on the folder's watcher for it.
 const watched = new Set<string>();
 let pending = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | undefined;
+
+function announce(path: string) {
+  if (!LIVE_RELOAD) return;
+  pending.add(path);
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    for (const path of pending) broadcast(`event: reload\ndata: ${path}\n\n`);
+    pending = new Set();
+  }, 100);
+}
 
 function watchFolder(dir: string) {
   if (!LIVE_RELOAD || watched.has(dir)) return;
@@ -2302,12 +2337,7 @@ function watchFolder(dir: string) {
   try {
     watch(dir, (_event, name) => {
       if (!name || name.startsWith(".") || /(~|\.sw[a-p]|\.tmp)$/.test(name)) return;
-      pending.add(join(dir, String(name)));
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        for (const path of pending) broadcast(`event: reload\ndata: ${path}\n\n`);
-        pending = new Set();
-      }, 100);
+      announce(join(dir, String(name)));
     });
   } catch (err) {
     console.error(`Can't watch ${dir}:`, err);
@@ -4385,6 +4415,7 @@ function saveEdit(file: string, edit: any): Promise<void> {
     } catch (err) {
       throw new EditError(`The file couldn't be written: ${(err as Error).message}`);
     }
+    announce(file);
     console.log(`Edited ${file} (${edit.op})`);
   });
   editQueue = run.catch(() => {});
