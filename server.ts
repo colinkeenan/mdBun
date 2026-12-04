@@ -182,12 +182,13 @@ const CSS = `
      (an equation's number is the book's still, and keeps the colour of the text). */
   span.fix[data-to="improve"], .math.inline.improved, .math.display.improved:not(.numbered),
   .math.display.improved > .eq-body, .edit-preview.improved { color: var(--a-important); }
-  /* What an improvement says to a finger that taps it (a pointer over it has its title). */
+  /* What a change shows to a pointer resting on it (and an improvement to a finger that taps it). */
   .was-tip { position: absolute; left: 0; top: 0; z-index: 1; width: max-content;
              max-width: min(24rem, calc(100vw - 1rem)); box-sizing: border-box; padding: 0.3rem 0.6rem;
              font: 0.9rem/1.4 system-ui, sans-serif; white-space: pre-line; overflow-wrap: anywhere;
              background: Canvas; color: CanvasText; border: 1px solid var(--a-important);
              border-radius: 6px; box-shadow: 0 2px 10px #0003; }
+  .was-tip.matched { border-color: var(--a-tip); }
   .was-tip .was-shown { margin-top: 0.3rem; padding-top: 0.3rem; border-top: 1px solid #8884;
                         font: 16px/1.6 system-ui, sans-serif; white-space: normal;
                         overflow-wrap: normal; overflow-x: auto; }
@@ -1712,36 +1713,35 @@ const EDIT_HEAD = String.raw`
 
       document.addEventListener("DOMContentLoaded", () => {
         for (const el of document.querySelectorAll(".math[data-i]")) texOf.set(el, el.textContent);
-        // What is in the colour of an improvement says so, and shows what the original has,
-        // rendered as the page is (the server rendered a fix's Markdown into data-was-html; an
-        // equation's TeX is set here), so the two can be compared as they look: in a bubble,
-        // to a pointer that rests on it a moment, and to a finger, which can't point without
-        // pressing, where it tapped. Leaving it, or another tap anywhere, takes the bubble
-        // away. (While editing, a tap opens the dialog of the change, which says the same.)
+        // A change says whose it is and shows what stood there before (what the original has,
+        // or what the conversion made of it), rendered as the page is (the server rendered a
+        // fix's Markdown into data-was-html; an equation's TeX is set here), so the two can be
+        // compared as they look: in a bubble, to a pointer that rests on it a moment. Leaving
+        // it takes the bubble away. What is in the colour of an improvement shows it also to a
+        // finger, which can't point without pressing, where it tapped; another tap anywhere
+        // takes it away. (While editing, a tap opens the dialog of the change, which says the
+        // same.) What was changed to match the original looks like the rest of the page, so a
+        // tap there is left to the page.
         // The bubble is placed on the page, not in the text, and the text moves under it: for
         // a while after a long chapter opens, as its formulas are fitted to the window one
         // after another. So for as long as it shows, the bubble follows what it is about.
-        // What was changed to match the original looks like the rest of the page, so it has
-        // only a title (and its dots while editing).
         const IMPROVED = '.math.improved, span.fix[data-to="improve"]';
         const CHANGED = IMPROVED + ', .math.corrected, span.fix[data-was]';
-        const said = (el) => {
+        const said = (el, more) => {
           const by = el.dataset.by ? " by " + el.dataset.by : "", was = el.dataset.was;
+          const none = was == null || (more && was === "");
           return el.matches(IMPROVED)
-            ? "Changed" + by + " to improve the original" + (was == null ? "" : ", which has: " + was)
-            : "Corrected" + by + " to match the original" + (was == null ? "" : ". As converted: " + was);
+            ? "Changed" + by + " to improve the original" + (none ? (more ? "." : "") : ", which has:" + (more ? "" : " " + was))
+            : "Corrected" + by + " to match the original" + (none ? "" : ". As converted:" + (more ? "" : " " + was));
         };
-        for (const el of document.querySelectorAll(CHANGED)) {
-          // (an improvement has its bubble instead; a reader of the page aloud hears the same)
-          if (el.matches(IMPROVED)) el.setAttribute("aria-description", said(el));
-          else el.title = said(el);
-        }
-        // What the bubble of an improvement holds: who changed it, and the original rendered.
+        // (a reader of the page aloud hears what the bubble shows)
+        for (const el of document.querySelectorAll(CHANGED)) el.setAttribute("aria-description", said(el));
+        // What the bubble of a change holds: whose it is, and what stood there rendered.
         function wasOf(el) {
-          const by = el.dataset.by ? " by " + el.dataset.by : "", was = el.dataset.was;
+          const was = el.dataset.was;
           const box = document.createDocumentFragment();
           const head = document.createElement("div");
-          head.textContent = "Changed" + by + " to improve the original" + (was == null || was === "" ? "." : ", which has:");
+          head.textContent = said(el, true);
           box.append(head);
           if (was == null || was === "") return box;
           const shown = document.createElement("div");
@@ -1768,7 +1768,7 @@ const EDIT_HEAD = String.raw`
         function showTip(el, x, y) {
           untip();
           tip = document.createElement("div");
-          tip.className = el.matches(".math.display") ? "was-tip wide" : "was-tip";
+          tip.className = "was-tip" + (el.matches(".math.display") ? " wide" : "") + (el.matches(IMPROVED) ? "" : " matched");
           tip.setAttribute("role", "status");
           tip.append(wasOf(el));
           document.body.append(tip);
@@ -1805,12 +1805,12 @@ const EDIT_HEAD = String.raw`
           if (!el || again || (sel && !sel.isCollapsed)) return;
           showTip(el, e.clientX, e.clientY);
         });
-        // A pointer: the bubble comes when it has rested on the improvement a moment, and
+        // A pointer: the bubble comes when it has rested on the change a moment, and
         // goes when it leaves it (for the bubble itself it stays, to be selected from).
         document.addEventListener("pointerover", (e) => {
           if (e.pointerType !== "mouse" || !e.target.closest) return;
           if (tip && tip.contains(e.target)) { clearTimeout(resting); return; }
-          const el = e.target.closest(IMPROVED);
+          const el = e.target.closest(CHANGED);
           if (el === tipOf && el) { clearTimeout(resting); return; }
           clearTimeout(resting);
           if (!el) { if (tipOf) resting = setTimeout(untip, 300); return; }
@@ -3071,15 +3071,16 @@ function renderMarkdown(source: string, inner = false) {
   };
 }
 
-// A fix that improves on the original says what the original has: rendered, as the page is,
-// so that the reader compares the two as they look and needn't read the Markdown and TeX. It
-// is put into the fix's tag (data-was-html) for the page to show in a bubble over the fix.
+// A fix says what stood there before it (what the original has, or what the conversion made
+// of it): rendered, as the page is, so that the reader compares the two as they look and
+// needn't read the Markdown and TeX. It is put into the fix's tag (data-was-html) for the page
+// to show in a bubble over the fix.
 // Its formulas are not the file's, so they have no data-i (the page can't correct them).
-const IMPROVED_FIX = /<span class="fix" data-was="([^"]*)"([^>]*)>/g;
+const FIX_TAG = /<span class="fix" data-was="([^"]*)"([^>]*)>/g;
 
 function wasShown(html: string): string {
-  return html.replace(IMPROVED_FIX, (tag, was: string, rest: string) => {
-    if (!rest.includes(TO_IMPROVE) || !was) return tag;
+  return html.replace(FIX_TAG, (tag, was: string) => {
+    if (!was) return tag;
     let shown = renderMarkdown(fromAttr(was), true).body.trim();
     const one = shown.match(/^<p>([\s\S]*)<\/p>$/);
     if (one && !one[1].includes("<p>")) shown = one[1];

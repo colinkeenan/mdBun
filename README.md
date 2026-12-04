@@ -225,7 +225,7 @@ In the file, an improving fix has one more attribute, `<span class="fix" data-wa
 
 #### Whose change it is, and what it was
 
-Every change made from a page is written with the name of who made it, and with what stood there before. Point at a change (or tap an improvement on a phone) and the page says both: "Changed by Ann to improve the original, which has:" over the original as it looked, or "Corrected by Ann to match the original. As converted: …". The change's dialog says the same, and its **Undo** button puts back what was there and takes the mark away. A note or a warning has the name behind its title.
+Every change made from a page is written with the name of who made it, and with what stood there before. Rest the pointer on a change (or tap an improvement on a phone) and a bubble says both, over what stood there rendered as the page renders it: "Changed by Ann to improve the original, which has:" and the original, or "Corrected by Ann to match the original. As converted:" and what the conversion made of it. The change's dialog says the same, and its **Undo** button puts back what was there and takes the mark away. A note or a warning has the name behind its title.
 
 Your name is the one you are logged in with, until you give another:
 
