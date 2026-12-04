@@ -367,8 +367,27 @@ const MATH_SCRIPT = String.raw`
       function set(el, tex, display) {
         try {
           katex.render(tex, el, { displayMode: display, throwOnError: false });
+          even(el);
         } catch (e) {
           console.error(e);
+        }
+      }
+      // Letters set side by side stand evenly apart, as the books print them ("UAU^{-1}"):
+      // KaTeX, as TeX does, puts room after an italic letter whose top leans out to the right
+      // (its italic correction, a margin on the letter), also where a letter follows. That
+      // room is taken away between a letter and the letter or digit after it, also one in
+      // bold or a script, one with an accent, or one that ends a wrapper (bold letters are
+      // wrapped). It stays before a subscript or superscript (KaTeX places them by it), and
+      // before a bracket, a bar or a sign, where TeX's spacing is right.
+      function even(root) {
+        var lean = root.querySelectorAll('.katex-html .mord[style*="margin-right"]');
+        for (var k = 0; k < lean.length; k++) {
+          var el = lean[k];
+          if (el.children.length || !/^\p{L}$/u.test(el.textContent)) continue;
+          var at = el;
+          while (!at.nextElementSibling && at.parentElement && at.parentElement.className === "mord") at = at.parentElement;
+          var next = at.nextElementSibling;
+          if (next && /(^| )mord( |$)/.test(next.className) && /^[\p{L}\d]/u.test(next.textContent)) el.style.marginRight = "";
         }
       }
       // Sets the formulas under "root"; the displayed ones, which are fitted, are returned.
@@ -645,7 +664,8 @@ const MATH_SCRIPT = String.raw`
           // (without the MathML that goes with a formula for screen readers: laying that out
           // takes as long again)
           katex.render("\\displaystyle " + tex, ruler, { throwOnError: true, output: "html" });
-          w = ruler.firstChild.getBoundingClientRect().width;
+          even(ruler);
+          w =ruler.firstChild.getBoundingClientRect().width;
         } catch (e) {}
         return (widths[tex] = w);
       }
@@ -847,6 +867,7 @@ const MATH_SCRIPT = String.raw`
           });
           ruler.textContent = "";
         },
+        even: even,
         fit: later
       };
       // The widths are those of KaTeX's fonts: not before they are there. (Laying the page
@@ -1822,6 +1843,7 @@ const EDIT_HEAD = String.raw`
               error.textContent = err.message;
               try { katex.render(area.value, preview, { displayMode: display, throwOnError: false }); } catch {}
             }
+            if (window.mdMath) mdMath.even(preview); // as the page sets it
           }
           area.addEventListener("input", show);
           form.addEventListener("change", show);
