@@ -188,6 +188,12 @@ const CSS = `
              font: 0.9rem/1.4 system-ui, sans-serif; white-space: pre-line; overflow-wrap: anywhere;
              background: Canvas; color: CanvasText; border: 1px solid var(--a-important);
              border-radius: 6px; box-shadow: 0 2px 10px #0003; }
+  .was-tip .was-shown { margin-top: 0.3rem; padding-top: 0.3rem; border-top: 1px solid #8884;
+                        font: 16px/1.6 system-ui, sans-serif; white-space: normal;
+                        overflow-wrap: normal; overflow-x: auto; }
+  .was-tip .was-shown .math.display { margin: 0.2rem 0; }
+  /* (a displayed equation is compared with one as wide as the page's) */
+  .was-tip.wide { max-width: min(760px, calc(100vw - 1rem)); }
   @media print { .was-tip { display: none; } }
   :root[data-edit] details.mine, :root[data-edit] .alert { cursor: pointer; }
   :root[data-edit] details.mine:hover, :root[data-edit] .alert:hover {
@@ -1591,7 +1597,8 @@ const browseDialog = (dir: string) => `<button class="browse-toggle" type="butto
 // wrong: the usual case, written as it always was) or to improve on it (the book is changed:
 // marked so in the file, and shown in a colour of its own). The dialog asks which.
 // Every change is written with whose it is and with what stood there before, so the page can
-// say both (a pointer over the change, a tap on an improvement, the change's dialog) and can
+// say both (a pointer over the change, a tap on an improvement, the change's dialog; for an
+// improvement, in a bubble that shows the original rendered) and can
 // undo the change: a fix and a changed equation alike.
 // These are the marks pdf2md keeps when it converts a book again. The page only says what to
 // change and where; the server (saveEdit below) finds the place in the file and writes it,
@@ -1705,15 +1712,17 @@ const EDIT_HEAD = String.raw`
 
       document.addEventListener("DOMContentLoaded", () => {
         for (const el of document.querySelectorAll(".math[data-i]")) texOf.set(el, el.textContent);
-        // What is in the colour of an improvement says so, and what the original has: to a
-        // pointer over it by its title, and to a finger, which can't point without pressing,
-        // in a bubble where it tapped. Another tap anywhere takes the bubble away. (While
-        // editing, a tap opens the dialog of the change, which says the same.)
+        // What is in the colour of an improvement says so, and shows what the original has,
+        // rendered as the page is (the server rendered a fix's Markdown into data-was-html; an
+        // equation's TeX is set here), so the two can be compared as they look: in a bubble,
+        // to a pointer that rests on it a moment, and to a finger, which can't point without
+        // pressing, where it tapped. Leaving it, or another tap anywhere, takes the bubble
+        // away. (While editing, a tap opens the dialog of the change, which says the same.)
         // The bubble is placed on the page, not in the text, and the text moves under it: for
         // a while after a long chapter opens, as its formulas are fitted to the window one
         // after another. So for as long as it shows, the bubble follows what it is about.
         // What was changed to match the original looks like the rest of the page, so it has
-        // only the title (and its dots while editing).
+        // only a title (and its dots while editing).
         const IMPROVED = '.math.improved, span.fix[data-to="improve"]';
         const CHANGED = IMPROVED + ', .math.corrected, span.fix[data-was]';
         const said = (el) => {
@@ -1722,47 +1731,93 @@ const EDIT_HEAD = String.raw`
             ? "Changed" + by + " to improve the original" + (was == null ? "" : ", which has: " + was)
             : "Corrected" + by + " to match the original" + (was == null ? "" : ". As converted: " + was);
         };
-        for (const el of document.querySelectorAll(CHANGED)) el.title = said(el);
+        for (const el of document.querySelectorAll(CHANGED)) {
+          // (an improvement has its bubble instead; a reader of the page aloud hears the same)
+          if (el.matches(IMPROVED)) el.setAttribute("aria-description", said(el));
+          else el.title = said(el);
+        }
+        // What the bubble of an improvement holds: who changed it, and the original rendered.
+        function wasOf(el) {
+          const by = el.dataset.by ? " by " + el.dataset.by : "", was = el.dataset.was;
+          const box = document.createDocumentFragment();
+          const head = document.createElement("div");
+          head.textContent = "Changed" + by + " to improve the original" + (was == null || was === "" ? "." : ", which has:");
+          box.append(head);
+          if (was == null || was === "") return box;
+          const shown = document.createElement("div");
+          shown.className = "was-shown";
+          if (el.classList.contains("math")) {
+            const m = document.createElement("span");
+            m.className = el.classList.contains("display") ? "math display" : "math inline";
+            m.dataset.open = m.dataset.close = "0";
+            m.textContent = was;
+            shown.append(m);
+          } else if (el.dataset.wasHtml != null) shown.innerHTML = el.dataset.wasHtml;
+          else shown.textContent = was;
+          box.append(shown);
+          return box;
+        }
         // (whose note it is, for its title to show: see the CSS)
         for (const note of document.querySelectorAll("details.mine[data-by]")) {
           const title = note.querySelector(":scope > summary");
           if (title) title.dataset.by = note.dataset.by;
         }
-        let tip = null, tipOf = null, tipWidth = 0, finger = false, following = 0;
+        let tip = null, tipOf = null, tipWidth = 0, finger = false, following = 0, resting = 0;
         function untip() { if (tip) tip.remove(); tip = tipOf = null; cancelAnimationFrame(following); }
-        document.addEventListener("pointerdown", (e) => { finger = e.pointerType !== "mouse"; }, true);
-        document.addEventListener("click", (e) => {
-          const el = finger && !editing() && e.target.closest ? e.target.closest(IMPROVED) : null;
-          const again = el === tipOf;
+        // x, y: where the pointer or the finger is.
+        function showTip(el, x, y) {
           untip();
-          const sel = getSelection();
-          if (!el || again || (sel && !sel.isCollapsed)) return;
           tip = document.createElement("div");
-          tip.className = "was-tip";
+          tip.className = el.matches(".math.display") ? "was-tip wide" : "was-tip";
           tip.setAttribute("role", "status");
-          tip.textContent = said(el);
+          tip.append(wasOf(el));
           document.body.append(tip);
+          if (window.mdMath && tip.querySelector(".math")) mdMath.set(tip);
           tipOf = el;
           tipWidth = innerWidth;
-          // Under what was changed, about the finger; over it where the window ends; and
-          // where the window shows neither end of it, under the line that was tapped.
+          // Under what was changed, about the pointer; over it where the window ends; and
+          // where the window shows neither end of it, under the line that was pointed at.
           const all = el.getBoundingClientRect();
-          const line = [...el.getClientRects()].find((r) => e.clientY >= r.top && e.clientY <= r.bottom) || all;
+          const line = [...el.getClientRects()].find((r) => y >= r.top && y <= r.bottom) || all;
           const w = tip.offsetWidth, h = tip.offsetHeight, wide = document.documentElement.clientWidth;
-          const left = Math.max(8, Math.min(e.clientX - w / 2, wide - w - 8)) - all.left;
+          const left = Math.max(8, Math.min(x - w / 2, wide - w - 8)) - all.left;
           const top = all.bottom + 6 + h <= innerHeight ? all.bottom + 6 : all.top - 6 - h >= 0 ? all.top - 6 - h : line.bottom + 6;
           // (where it is from the end of the change it was put by, which it keeps to)
           const under = top > all.top, dy = top - (under ? all.bottom : all.top);
-          let x, y;
+          let px, py;
           const follow = () => {
             if (!el.isConnected) { untip(); return; }
             const r = el.getBoundingClientRect();
             const nx = Math.round(r.left + left + scrollX), ny = Math.round((under ? r.bottom : r.top) + dy + scrollY);
-            if (nx !== x || ny !== y) { tip.style.left = (x = nx) + "px"; tip.style.top = (y = ny) + "px"; }
+            if (nx !== px || ny !== py) { tip.style.left = (px = nx) + "px"; tip.style.top = (py = ny) + "px"; }
             following = requestAnimationFrame(follow);
           };
           follow();
+        }
+        document.addEventListener("pointerdown", (e) => { finger = e.pointerType !== "mouse"; }, true);
+        document.addEventListener("click", (e) => {
+          if (tip && tip.contains(e.target)) return;
+          const el = finger && !editing() && e.target.closest ? e.target.closest(IMPROVED) : null;
+          const again = el === tipOf;
+          if (!finger && !el && tipOf) return; // (a click beside a pointer's bubble leaves it)
+          untip();
+          const sel = getSelection();
+          if (!el || again || (sel && !sel.isCollapsed)) return;
+          showTip(el, e.clientX, e.clientY);
         });
+        // A pointer: the bubble comes when it has rested on the improvement a moment, and
+        // goes when it leaves it (for the bubble itself it stays, to be selected from).
+        document.addEventListener("pointerover", (e) => {
+          if (e.pointerType !== "mouse" || !e.target.closest) return;
+          if (tip && tip.contains(e.target)) { clearTimeout(resting); return; }
+          const el = e.target.closest(IMPROVED);
+          if (el === tipOf && el) { clearTimeout(resting); return; }
+          clearTimeout(resting);
+          if (!el) { if (tipOf) resting = setTimeout(untip, 300); return; }
+          const x = e.clientX, y = e.clientY;
+          resting = setTimeout(() => { if (el.isConnected) showTip(el, x, y); }, tipOf ? 0 : 400);
+        });
+        document.documentElement.addEventListener("pointerleave", () => { clearTimeout(resting); if (!finger) untip(); });
         document.addEventListener("keydown", (e) => { if (e.key === "Escape") untip(); });
         // (a window of another width lays the words out anew; a phone's address bar coming
         // and going only changes the height)
@@ -3004,15 +3059,33 @@ function emojify(html: string): string {
 }
 
 /** Markdown source to the HTML of a page's body. */
-function renderMarkdown(source: string) {
+function renderMarkdown(source: string, inner = false) {
   const { text: mathFree, stash } = protectMath(source);
   const { text, section } = extractFootnotes(mathFree);
   const html = Bun.markdown.html(text, MD_OPTIONS) + (section ? "\n" + section : "");
+  const body = emojify(renderAlerts(restoreMath(html, stash)));
   return {
-    body: emojify(renderAlerts(restoreMath(html, stash))),
+    body: inner ? body : wasShown(body),
     math: stash.length > 0,
     code: html.includes('<code class="language-'),
   };
+}
+
+// A fix that improves on the original says what the original has: rendered, as the page is,
+// so that the reader compares the two as they look and needn't read the Markdown and TeX. It
+// is put into the fix's tag (data-was-html) for the page to show in a bubble over the fix.
+// Its formulas are not the file's, so they have no data-i (the page can't correct them).
+const IMPROVED_FIX = /<span class="fix" data-was="([^"]*)"([^>]*)>/g;
+
+function wasShown(html: string): string {
+  return html.replace(IMPROVED_FIX, (tag, was: string, rest: string) => {
+    if (!rest.includes(TO_IMPROVE) || !was) return tag;
+    let shown = renderMarkdown(fromAttr(was), true).body.trim();
+    const one = shown.match(/^<p>([\s\S]*)<\/p>$/);
+    if (one && !one[1].includes("<p>")) shown = one[1];
+    shown = shown.replace(/(<span class="math[^"]*") data-i="\d+"/g, "$1");
+    return tag.slice(0, -1) + ` data-was-html="${escapeHtml(shown)}">`;
+  });
 }
 
 // pdf2md lists there the equations of a book most worth comparing with the book.
