@@ -182,7 +182,7 @@ const CSS = `
      (an equation's number is the book's still, and keeps the colour of the text). */
   span.fix[data-to="improve"], .math.inline.improved, .math.display.improved:not(.numbered),
   .math.display.improved > .eq-body, .edit-preview.improved { color: var(--a-important); }
-  /* What a change shows to a pointer resting on it (and an improvement to a finger that taps it). */
+  /* What a change shows to a pointer resting on it, or to a finger that taps it. */
   .was-tip { position: absolute; left: 0; top: 0; z-index: 1; width: max-content;
              max-width: min(24rem, calc(100vw - 1rem)); box-sizing: border-box; padding: 0.3rem 0.6rem;
              font: 0.9rem/1.4 system-ui, sans-serif; white-space: pre-line; overflow-wrap: anywhere;
@@ -1716,12 +1716,12 @@ const EDIT_HEAD = String.raw`
         // A change says whose it is and shows what stood there before (what the original has,
         // or what the conversion made of it), rendered as the page is (the server rendered a
         // fix's Markdown into data-was-html; an equation's TeX is set here), so the two can be
-        // compared as they look: in a bubble, to a pointer that rests on it a moment. Leaving
-        // it takes the bubble away. What is in the colour of an improvement shows it also to a
-        // finger, which can't point without pressing, where it tapped; another tap anywhere
-        // takes it away. (While editing, a tap opens the dialog of the change, which says the
-        // same.) What was changed to match the original looks like the rest of the page, so a
-        // tap there is left to the page.
+        // compared as they look: in a bubble, to a pointer that rests on it a moment, and to a
+        // finger, which can't point without pressing, where it tapped. Leaving it, or another
+        // tap anywhere, takes the bubble away. (While editing, a tap opens the dialog of the
+        // change, which says the same.) What was changed to match the original looks like the
+        // rest of the page, but whoever made the change on a phone knows where it is, and can
+        // tap it to compare once they have stopped editing.
         // The bubble is placed on the page, not in the text, and the text moves under it: for
         // a while after a long chapter opens, as its formulas are fitted to the window one
         // after another. So for as long as it shows, the bubble follows what it is about.
@@ -1797,7 +1797,7 @@ const EDIT_HEAD = String.raw`
         document.addEventListener("pointerdown", (e) => { finger = e.pointerType !== "mouse"; }, true);
         document.addEventListener("click", (e) => {
           if (tip && tip.contains(e.target)) return;
-          const el = finger && !editing() && e.target.closest ? e.target.closest(IMPROVED) : null;
+          const el = finger && !editing() && e.target.closest ? e.target.closest(CHANGED) : null;
           const again = el === tipOf;
           if (!finger && !el && tipOf) return; // (a click beside a pointer's bubble leaves it)
           untip();
