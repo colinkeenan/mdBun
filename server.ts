@@ -1196,6 +1196,13 @@ const liveHead = (self: string, isDir = false) => `
 // block it is in, which of that block's links, and its href, to tell that it still is that
 // link), and going back flashes the paragraph the link is in, and the link in it.
 //
+// So is a click on a link to another page of the server (a chapter's citation to the
+// bibliography, a contents entry, an equation in another chapter): the page it opens shows the
+// button, which goes back to the page the link is in, to the link, and flashes it; there the
+// button goes back again to where it was pressed. That place to go back to (away) is kept in
+// sessionStorage, for this tab only, under the page it was made for; it gives way, as a place
+// in the page does, to a link followed in the page or to a place read at for a while.
+//
 // This script must come before liveHead's in <head>: it looks at what a live reload left in
 // sessionStorage before that script removes it, and its load handler must run first.
 // As in BROWSE_HEAD, the script must not use "$" followed by "{", or backticks.
@@ -1218,7 +1225,23 @@ const PLACE_HEAD = String.raw`
         }
         return pos;
       };
-      let here = null, back = null;
+      let here = null, back = null, away = null;
+      // away: { path, pos } — a place in another page to go back to (see above). ret: the place
+      // in this page that the button of another page has just come back to.
+      const AWAY = "md-away:", RETURN = "md-return:", PATH = location.pathname;
+      let ret = null;
+      try {
+        const a = JSON.parse(sessionStorage.getItem(AWAY + PATH) || "null");
+        if (a && typeof a.path === "string" && ok(a.pos)) away = { path: a.path, pos: ok(a.pos) };
+        ret = ok(JSON.parse(sessionStorage.getItem(RETURN + PATH) || "null"));
+        sessionStorage.removeItem(RETURN + PATH);
+      } catch {}
+      const keepAway = () => {
+        try {
+          if (away) sessionStorage.setItem(AWAY + PATH, JSON.stringify(away));
+          else sessionStorage.removeItem(AWAY + PATH);
+        } catch {}
+      };
       try {
         const saved = JSON.parse(localStorage.getItem(KEY) || "null");
         here = ok(saved && saved.here);
@@ -1227,7 +1250,7 @@ const PLACE_HEAD = String.raw`
       // Something else decides where this page opens: a #target, a search result, or a live
       // reload (which keeps its place, or shows the edit). The remembered place is then what
       // the button goes back to, if the page opens far from it.
-      let elsewhere = !!location.hash || !!new URLSearchParams(location.search).get("find");
+      let elsewhere = !!ret || !!location.hash || !!new URLSearchParams(location.search).get("find");
       try { elsewhere = elsewhere || sessionStorage.getItem("md-live-scroll") !== null; } catch {}
 
       // rest: where you are reading, and since when you have been around there. The place a
@@ -1285,19 +1308,22 @@ const PLACE_HEAD = String.raw`
         if (!rest) {
           rest = { pos: p, since: now };
         } else if (Math.abs(p.y - yOf(rest.pos)) > innerHeight * 1.5) {
-          if (!back || now - rest.since >= DWELL) back = rest.pos;
+          if (away && now - rest.since >= DWELL) { away = null; keepAway(); }
+          if (!away && (!back || now - rest.since >= DWELL)) back = rest.pos;
           rest = { pos: p, since: now };
         } else {
           rest.pos = p;
         }
         here = p;
         if (back && Math.abs(p.y - yOf(back)) < innerHeight * 0.75) back = null; // you are back
-        root.toggleAttribute("data-back", !!back);
+        root.toggleAttribute("data-back", !!back || !!away);
         try { localStorage.setItem(KEY, JSON.stringify({ here, back })); } catch {}
       }
 
       addEventListener("load", () => {
         if (here && !elsewhere) scrollTo(0, yOf(here));
+        if (ret) { rest = { pos: ret, since: 0 }; goTo(ret); }
+        root.toggleAttribute("data-back", !!back || !!away);
         // The load handlers after this one may scroll (to a #target, a match, an edit).
         setTimeout(() => { ready = true; settle(); });
       });
@@ -1311,14 +1337,25 @@ const PLACE_HEAD = String.raw`
         if (!a || (a.target && a.target !== "_self") || a.hasAttribute("download")) return;
         let to;
         try { to = new URL(a.href, location.href); } catch { return; }
-        if (!to.hash || to.host !== location.host || to.pathname !== location.pathname || to.search !== location.search) return;
+        if (to.host !== location.host) return;
+        const other = to.pathname !== PATH;
+        if (!other && (!to.hash || to.search !== location.search)) return;
         const link = linkAt(a);
         if (!link) return;
         const pos = where(); // before the page moves
         pos.link = link;
+        if (other) {
+          // (the other click handlers have run by the time the page is left)
+          addEventListener("pagehide", () => {
+            if (e.defaultPrevented) return;
+            try { sessionStorage.setItem(AWAY + to.pathname, JSON.stringify({ path: PATH + location.search, pos })); } catch {}
+          }, { once: true });
+          return;
+        }
         // (after the other click handlers: one of them may have kept the link from being followed)
         setTimeout(() => {
           if (e.defaultPrevented) return;
+          if (away) { away = null; keepAway(); }
           back = pos;
           rest = { pos, since: Date.now() };
           // Scrolling there calls settle; this is for a link to what is in the window already.
@@ -1327,12 +1364,9 @@ const PLACE_HEAD = String.raw`
         });
       });
 
-      document.addEventListener("click", (e) => {
-        if (!back || !e.target.closest || !e.target.closest(".back-toggle")) return;
-        clearTimeout(timer);
-        const to = back, a = linkOf(to);
-        back = where();
-        rest = { pos: to, since: 0 };
+      // Back to a place and the link it was left by, flashed.
+      function goTo(to) {
+        const a = linkOf(to);
         // (a link in a note that has been closed since)
         for (let d = a && a.closest("details"); d; d = d.parentElement.closest("details")) d.open = true;
         scrollTo(0, yOf(to));
@@ -1347,6 +1381,27 @@ const PLACE_HEAD = String.raw`
           const el = block(to.i);
           if (el) flash(el);
         }
+      }
+      document.addEventListener("click", (e) => {
+        if ((!back && !away) || !e.target.closest || !e.target.closest(".back-toggle")) return;
+        clearTimeout(timer);
+        if (away) {
+          // To the other page, which goes back to the link there; its button comes back here.
+          const go = away;
+          away = null;
+          keepAway();
+          try {
+            const path = new URL(go.path, location.href).pathname;
+            sessionStorage.setItem(RETURN + path, JSON.stringify(go.pos));
+            sessionStorage.setItem(AWAY + path, JSON.stringify({ path: PATH + location.search, pos: where() }));
+          } catch {}
+          location.href = go.path;
+          return;
+        }
+        const to = back;
+        back = where();
+        rest = { pos: to, since: 0 };
+        goTo(to);
         settle();
       });
     })();
