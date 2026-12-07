@@ -236,6 +236,18 @@ const CSS = `
   .edit-source mark { background: #ffd33d88; color: inherit; }
   .edit-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.8rem; }
   .edit-gap { flex: 1; }
+  /* The table being edited: a box per cell, the buttons over a column and before a row. */
+  .edit-dialog:has(.edit-grid) { width: min(64rem, calc(100vw - 2rem)); }
+  .edit-grid { max-height: 60vh; overflow: auto; margin: 0.2rem 0 0.6rem; }
+  .edit-grid table { border-collapse: collapse; }
+  .edit-grid td { padding: 0.15rem; vertical-align: top; }
+  .edit-grid tr:first-child td, .edit-grid td:first-child { white-space: nowrap; text-align: center; }
+  .edit-grid button { padding: 0 0.35rem; font-size: 0.8rem; }
+  .edit-dialog .edit-grid textarea { width: 10rem; min-width: 4rem; margin: 0; font-family: ui-monospace, monospace;
+                                     font-size: 0.85rem; resize: both; }
+  /* A table changed as a whole is told from the others while editing, as a fix is. */
+  :root[data-edit] table.changed { outline: 1px dotted var(--a-tip); outline-offset: 3px; }
+  :root[data-edit] table.changed.improved { outline-color: var(--a-important); }
   /* TeX in a text box, in colour: an equation's in its dialog, and that of the formulas in a
      note's words or in a fix's (the box is named for the text box in it: tex, body, now). A text box has one colour, so its letters are not drawn, and the same
      words stand over it in colour (.edit-ink, see inked), letter on letter: nothing there
@@ -2340,6 +2352,81 @@ const EDIT_HEAD = String.raw`
           });
         }
 
+        // "Table": the table the selection is in, as a whole. Each box is a cell, in Markdown
+        // as the file has it (a formula between dollar signs and backticks; a new line is a line break of the cell). The
+        // buttons over a column and behind a row add one after it or take it away. A row that
+        // holds the table's title or the note at its foot is one box across the table.
+        async function openTable(where) {
+          let got;
+          try { got = await send({ op: "tablesource", where }); }
+          catch (err) { say(err.message, true); return; }
+          say(HINT);
+          const rows = got.rows.map((r) => ({ attrs: r.attrs, cells: r.cells.map((c) => ({ ...c, text: c.text.replace(/<br>/g, "\n") })) }));
+          const start = JSON.stringify(rows);
+          const whole = (r) => /\bclass=/.test(r.attrs);
+          const form = ask("Edit this table",
+            '<p class="edit-was"></p><div class="edit-grid"></div>' + WHY,
+            got.undo ? '<button type="button" class="edit-undo">Undo the changes to this table</button>' : "",
+            (f) => {
+              if (f.dataset.undo) return { op: "table", where, source: got.source, undo: true };
+              read();
+              const to = f.elements.to.value;
+              if (JSON.stringify(rows) === start && to === got.to) return null;
+              if (!rows.some((r) => !whole(r) && r.cells.length)) throw new Error("A table needs a row of cells.");
+              return { op: "table", where, source: got.source, rows, to };
+            });
+          form.elements.to.value = got.to;
+          form.querySelector(".edit-was").textContent = (got.by ? "Changed by " + got.by + ". " : "") +
+            "Each box is a cell, in Markdown: $\`…\`$ for a formula, a new line for a line break. + adds a row or column after it, ✕ takes it away.";
+          const grid = form.querySelector(".edit-grid");
+          const width = () => Math.max(1, ...rows.filter((r) => !whole(r)).map((r) => r.cells.length));
+          const empty = () => ({ tag: "td", attrs: "", text: "" });
+          function read() {
+            for (const box of grid.querySelectorAll("textarea")) rows[box.dataset.r].cells[box.dataset.c].text = box.value;
+          }
+          function button(label, title, act) {
+            const b = document.createElement("button");
+            b.type = "button"; b.textContent = label; b.title = title;
+            b.addEventListener("click", () => { read(); act(); draw(); });
+            return b;
+          }
+          function draw() {
+            const n = width();
+            const t = document.createElement("table");
+            const head = t.insertRow();
+            head.insertCell().append(button("+", "Add a row at the top", () => rows.splice(0, 0, { attrs: "", cells: Array.from({ length: n }, empty) })));
+            for (let c = 0; c < n; c++) {
+              const cell = head.insertCell();
+              cell.append(button("✕", "Take column " + (c + 1) + " away", () => {
+                if (n < 2) return;
+                for (const r of rows) if (!whole(r) && r.cells.length > c) r.cells.splice(c, 1);
+              }), button("+", "Add a column after column " + (c + 1), () => {
+                for (const r of rows) if (!whole(r)) r.cells.splice(Math.min(c + 1, r.cells.length), 0, empty());
+              }));
+            }
+            rows.forEach((r, i) => {
+              const tr = t.insertRow();
+              tr.insertCell().append(button("✕", "Take row " + (i + 1) + " away", () => rows.splice(i, 1)),
+                button("+", "Add a row after row " + (i + 1), () => rows.splice(i + 1, 0, { attrs: "", cells: Array.from({ length: n }, empty) })));
+              r.cells.forEach((c, j) => {
+                const td = tr.insertCell();
+                if (whole(r)) td.colSpan = n;
+                const box = document.createElement("textarea");
+                box.dataset.r = i; box.dataset.c = j;
+                box.spellcheck = false;
+                box.value = c.text;
+                box.rows = Math.max(1, c.text.split("\n").length);
+                box.setAttribute("aria-label", "Row " + (i + 1) + ", cell " + (j + 1));
+                td.append(box);
+              });
+            });
+            grid.replaceChildren(t);
+          }
+          draw();
+          const undo = form.querySelector(".edit-undo");
+          if (undo) undo.addEventListener("click", () => { form.dataset.undo = "1"; form.requestSubmit(); });
+        }
+
         // 🔬: the Markdown of the selection, in the whole of its paragraphs, to read (or copy).
         async function openSource() {
           let got;
@@ -2414,7 +2501,7 @@ const EDIT_HEAD = String.raw`
         // one; after scrolling away from it, the first that begins in the window or under it.
         // Which one was last shown is kept for the tab, since saving a change loads the page
         // anew: it is known again if the page has as many changes as it had.
-        const STOPS = CHANGED + ", details.mine, .alert", AT = "md-edit-at";
+        const STOPS = CHANGED + ", table.changed, details.mine, .alert", AT = "md-edit-at";
         let stop = null;
         function nextChange() {
           const all = [...document.querySelectorAll(STOPS)].filter((el) => !el.parentElement.closest(STOPS + ", dialog"));
@@ -2458,6 +2545,7 @@ const EDIT_HEAD = String.raw`
           let where;
           try { where = place(picked()); } catch (err) { say(err.message, true); return; }
           say(HINT);
+          if (button.dataset.do === "table") { openTable(where); return; }
           if (button.dataset.do === "fix") askFix(where);
           else openNote(button.dataset.do, where, "what you selected");
         });
@@ -2497,6 +2585,7 @@ const editTools = (checklist: boolean) => `<button class="edit-toggle" type="but
   <button type="button" data-do="fix" title="Correct what you selected (words, with the formulas among them): where the conversion got it wrong, or where the original did">Fix text</button>
   <button type="button" data-do="note" title="Add a collapsible note of your own after the paragraph of the selected words">Note</button>
   <button type="button" data-do="warning" title="Add a warning box after the paragraph of the selected words">Warning</button>
+  <button type="button" data-do="table" title="Edit the table you selected words in as a whole: its cells, and its rows and columns">Table</button>
   <button type="button" data-do="source" aria-label="See the Markdown of the selection" title="See the Markdown of the selection: how what you selected is written in the file">🔬</button>
   <button type="button" data-do="editor" title="Open the file in your own editor, at the selection (or at what the window shows)">Editor</button>
   <button type="button" data-do="next" title="Go to the next change on the page: a fix, a changed equation, a note or a warning. After the last, the first again">Next change</button>
@@ -3149,12 +3238,29 @@ function renderMarkdown(source: string, inner = false) {
   const { text: mathFree, stash } = protectMath(source);
   const { text, section } = extractFootnotes(mathFree);
   const html = Bun.markdown.html(text, MD_OPTIONS) + (section ? "\n" + section : "");
-  const body = emojify(renderAlerts(restoreMath(html, stash)));
+  const body = emojify(renderAlerts(changedTables(restoreMath(html, stash))));
   return {
     body: inner ? body : wasShown(body),
     math: stash.length > 0,
     code: html.includes('<code class="language-'),
   };
+}
+
+// A table changed as a whole (mdBun's mark on the line under it, see editTable) is told from
+// the others: class="changed" (and "improved"), and whose change it is, for "Next change".
+function changedTables(html: string): string {
+  const MARK = /<\/table>\s*<!-- mdBun:(improved|corrected)((?: [a-z]+="[^"]*")*) -->/g;
+  let out = "", from = 0;
+  for (const m of html.matchAll(MARK)) {
+    const open = html.lastIndexOf("<table", m.index);
+    if (open < from) continue;
+    const tag = html.slice(open, html.indexOf(">", open));
+    const by = markSays(m[2], "by");
+    const more = ` class="changed${m[1] === "improved" ? " improved" : ""}"` + (by ? ` data-by="${escapeHtml(by)}"` : "");
+    out += html.slice(from, open) + tag + more;
+    from = open + tag.length;
+  }
+  return out + html.slice(from);
 }
 
 // A fix says what stood there before it (what the original has, or what the conversion made
@@ -4047,6 +4153,131 @@ function editFix(src: string, edit: any, me: string): string {
   return src.slice(0, start) + next + src.slice(end);
 }
 
+// A table edited as a whole: its rows and cells, more or fewer of them, as the file writes a
+// table (HTML, with Markdown between empty lines in each cell, as pdf2md writes one). Under it,
+// on the line after </table>, the mark a changed equation has (see markOf): what the change is
+// for, whose it is, and the table as it was before anyone changed it, which "Undo" puts back.
+// pdf2md keeps a table so marked whole when it converts the book again.
+type TableCell = { tag: "td" | "th"; attrs: string; text: string };
+type TableRow = { attrs: string; cells: TableCell[] };
+const TABLE_TAG = /<\/?table\b[^>]*>/gi;
+const TABLE_MARK = /\r?\n<!-- mdBun:(improved|corrected)((?: [a-z]+="[^"]*")*) -->/y;
+
+/** The innermost table of the file around `at` (where the selection begins). */
+function tableAround(src: string, at: number): Span {
+  const open: number[] = [];
+  let best: Span | null = null;
+  for (const m of src.matchAll(TABLE_TAG)) {
+    if (m[0][1] !== "/") { open.push(m.index); continue; }
+    const start = open.pop();
+    if (start === undefined) continue;
+    const end = m.index + m[0].length;
+    if (start <= at && at < end && (!best || start > best.start)) best = { start, end };
+  }
+  if (!best) throw new EditError("Select some words in the table you want to edit.");
+  const tag = src.slice(best.start, src.indexOf(">", best.start) + 1);
+  if (/table-layout:\s*fixed/i.test(tag)) {
+    throw new EditError("These are columns of the page, not a table. Select words inside a table.");
+  }
+  return best;
+}
+
+/** A table's rows and cells; null if it holds more than that (another table, text between rows). */
+function tableRows(html: string): { open: string; colgroup: string; rows: TableRow[] } | null {
+  const open = html.match(/^<table\b[^>]*>/i)?.[0];
+  if (!open || /<table\b/i.test(html.slice(open.length))) return null;
+  const colgroup = html.match(/<colgroup>[\s\S]*?<\/colgroup>/i)?.[0] ?? "";
+  const rows: TableRow[] = [];
+  const ROW = /<tr\b([^>]*)>([\s\S]*?)<\/tr>/gi;
+  for (const r of html.matchAll(ROW)) {
+    const cells: TableCell[] = [];
+    for (const c of r[2].matchAll(/<(td|th)\b([^>]*)>([\s\S]*?)<\/\1>/gi)) {
+      cells.push({ tag: c[1].toLowerCase() as "td" | "th", attrs: c[2], text: c[3].trim() });
+    }
+    if (r[2].replace(/<(td|th)\b[^>]*>[\s\S]*?<\/\1>/gi, "").trim()) return null;
+    rows.push({ attrs: r[1], cells });
+  }
+  const rest = html.slice(open.length, -"</table>".length).replace(colgroup, "").replace(ROW, "");
+  return rest.replace(/<\/?(thead|tbody)>/gi, "").trim() ? null : { open, colgroup, rows };
+}
+
+/** A row that is no row of cells: a table's title or the note at its foot (class="…"). */
+const wholeRow = (r: TableRow) => /\bclass=/.test(r.attrs);
+
+/** The table written again from its rows (the colgroup only while the columns are as many). */
+function tableHtml(open: string, colgroup: string, rows: TableRow[]): string {
+  const span = (c: TableCell) => Number(c.attrs.match(/colspan="(\d+)"/)?.[1] ?? 1);
+  const width = Math.max(1, ...rows.filter((r) => !wholeRow(r)).map((r) => r.cells.reduce((n, c) => n + span(c), 0)));
+  const cols = (colgroup.match(/<col\b/gi) ?? []).length;
+  let out = open + "\n" + (colgroup && cols === width ? colgroup + "\n" : "");
+  for (const row of rows) {
+    out += `<tr${row.attrs}>\n`;
+    for (const cell of row.cells) {
+      const attrs = wholeRow(row) ? cell.attrs.replace(/colspan="\d+"/, `colspan="${width}"`) : cell.attrs;
+      out += cell.text ? `<${cell.tag}${attrs}>\n\n${cell.text}\n\n</${cell.tag}>\n` : `<${cell.tag}${attrs}></${cell.tag}>\n`;
+    }
+    out += "</tr>\n";
+  }
+  return out + "</table>";
+}
+
+/** The table the selection is in, with its mark if it has one. */
+function tableTarget(src: string, where: any) {
+  const span = tableAround(src, locate(src, where).start);
+  const html = src.slice(span.start, span.end);
+  const parts = tableRows(html);
+  if (!parts) throw new EditError("This table holds more than rows of cells; change it in your editor (Editor).");
+  TABLE_MARK.lastIndex = span.end;
+  const m = TABLE_MARK.exec(src);
+  const mark: (Change & Span) | null = m
+    ? { start: span.end, end: span.end + m[0].length, to: m[1] === "improved" ? "improve" : "match", by: markSays(m[2], "by"), was: markSays(m[2], "was") }
+    : null;
+  return { span, html, parts, mark };
+}
+
+/** What the table dialog shows. */
+function peekTable(src: string, edit: any) {
+  const { html, parts, mark } = tableTarget(src, edit.where);
+  return { source: html.replace(/\r\n/g, "\n"), rows: parts.rows, to: mark?.to ?? "match", by: mark?.by ?? "", undo: mark?.was !== undefined };
+}
+
+function editTable(src: string, edit: any, me: string): string {
+  const { span, html, parts, mark } = tableTarget(src, edit.where);
+  if (edit.source !== html.replace(/\r\n/g, "\n")) throw new EditError(CHANGED);
+  const end = mark ? mark.end : span.end;
+  // (the table as it was before anyone changed it)
+  const original = mark?.was ?? html;
+  if (edit.undo) {
+    if (mark?.was === undefined) throw new EditError("This table's earlier form isn't in the file: change it by hand.");
+    return src.slice(0, span.start) + mark.was + src.slice(end);
+  }
+  if (!Array.isArray(edit.rows) || !edit.rows.length) throw new EditError("A table needs a row.");
+  const BAD = /<\/?(table|tr|td|th)\b/i;
+  const rows: TableRow[] = edit.rows.map((r: any) => {
+    const attrs = String(r?.attrs ?? "");
+    if (/[<>]/.test(attrs) || !Array.isArray(r?.cells)) throw new EditError("Unknown change.");
+    return {
+      attrs,
+      cells: r.cells.map((c: any) => {
+        const cattrs = String(c?.attrs ?? "");
+        // (a line of its own in a cell is a line break of it, as pdf2md writes one)
+        const text = String(c?.text ?? "").trim().replace(/[ \t]*\r?\n\s*/g, "<br>");
+        if (/[<>]/.test(cattrs)) throw new EditError("Unknown change.");
+        if (BAD.test(text)) throw new EditError("A cell can't hold the tags of a table.");
+        const loose = looseTag(text);
+        if (loose) throw new EditError(`${loose} is not closed in a cell, or is closed without being opened in it.`);
+        return { tag: c?.tag === "th" ? "th" : "td", attrs: cattrs, text };
+      }),
+    };
+  });
+  const now = tableHtml(parts.open, parts.colgroup, rows);
+  const squash = (s: string) => s.replace(/\s+/g, " ").trim();
+  // As it was again: no change (an earlier one is undone).
+  if (squash(now) === squash(original)) return src.slice(0, span.start) + original + src.slice(end);
+  const to = edit.to === "improve" ? "improve" : "match";
+  return src.slice(0, span.start) + now + "\n" + markOf({ to, by: me || undefined, was: original }) + src.slice(end);
+}
+
 /**
  * After a formula read from a picture was corrected by clicking it: the fix it stands in, if
  * any, keeps the converted text with the formula as it is now (see rekey).
@@ -4642,6 +4873,7 @@ function saveEdit(file: string, edit: any): Promise<void> {
       : edit.op === "fix" ? editFix(src, edit, me)
       : edit.op === "note" ? await editNote(src, edit, file, me)
       : edit.op === "renote" ? editOldNote(src, edit, me)
+      : edit.op === "table" ? editTable(src, edit, me)
       : null;
     if (out === null) throw new EditError("Unknown change.");
     if (out === src) return;
@@ -4743,6 +4975,7 @@ const server = Bun.serve({
         if (edit.op === "preview") return Response.json(previewNote(await Bun.file(file).text(), edit, await myName()));
         if (edit.op === "source") return Response.json(peekSource(await Bun.file(file).text(), edit));
         if (edit.op === "fixsource") return Response.json(peekFix(await Bun.file(file).text(), edit, await myName()));
+        if (edit.op === "tablesource") return Response.json(peekTable(await Bun.file(file).text(), edit));
         if (edit.op === "editor") return Response.json(await openEditor(file, await Bun.file(file).text(), edit));
         await saveEdit(file, edit);
         return Response.json({ ok: true });
