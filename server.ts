@@ -49,7 +49,39 @@ const CSS = `
   /* (a word longer than a line, such as a web address on a phone, is broken: the page is
      not made wider than the window for it) */
   body { max-width: 760px; margin: 2rem auto; padding: 0 1rem;
-         font: 16px/1.6 system-ui, sans-serif; overflow-wrap: break-word; }
+         font: 16px/1.6 "mdBun Greek", system-ui, sans-serif; overflow-wrap: break-word; }
+  /* The types of a book (see FACES), and Greek letters for the system's type: in many a
+     sans-serif type ν is v with a curve, not to be told apart at the size of text. */
+  @font-face { font-family: "mdBun Greek"; font-style: normal; font-weight: 400 700;
+               src: url("/__fonts/STIXTwoText.woff2") format("woff2");
+               unicode-range: U+0370-03FF, U+1F00-1FFF; }
+  @font-face { font-family: "mdBun Greek"; font-style: italic; font-weight: 400 700;
+               src: url("/__fonts/STIXTwoText-Italic.woff2") format("woff2");
+               unicode-range: U+0370-03FF, U+1F00-1FFF; }
+  @font-face { font-family: "STIX Two Text"; font-style: normal; font-weight: 400 700;
+               src: url("/__fonts/STIXTwoText.woff2") format("woff2"); }
+  @font-face { font-family: "STIX Two Text"; font-style: italic; font-weight: 400 700;
+               src: url("/__fonts/STIXTwoText-Italic.woff2") format("woff2"); }
+  @font-face { font-family: "CMU Serif"; font-style: normal; font-weight: 400;
+               src: url("/__fonts/cmunrm.woff2") format("woff2"); }
+  @font-face { font-family: "CMU Serif"; font-style: italic; font-weight: 400;
+               src: url("/__fonts/cmunti.woff2") format("woff2"); }
+  @font-face { font-family: "CMU Serif"; font-style: normal; font-weight: 700;
+               src: url("/__fonts/cmunbx.woff2") format("woff2"); }
+  @font-face { font-family: "CMU Serif"; font-style: italic; font-weight: 700;
+               src: url("/__fonts/cmunbi.woff2") format("woff2"); }
+  /* (TeX sets small Greek letters in its math italic, and CMU Serif's are no help: its upright
+     ν is a v, its italic θ and ρ are ϑ and ϱ. A book in Computer Modern has them from KaTeX's
+     math italic, TeX's own, as its formulas have them; capitals stay upright, as TeX's are) */
+  @font-face { font-family: "TeX Greek"; font-weight: 400;
+               src: url("/__fonts/KaTeX_Math-Italic.woff2") format("woff2");
+               unicode-range: U+03B1-03C9, U+03D1, U+03D5, U+03D6, U+03F1, U+03F5; }
+  @font-face { font-family: "TeX Greek"; font-weight: 700;
+               src: url("/__fonts/KaTeX_Math-BoldItalic.woff2") format("woff2");
+               unicode-range: U+03B1-03C9, U+03D1, U+03D5, U+03D6, U+03F1, U+03F5; }
+  /* (a serif type looks smaller than a sans-serif one of the same size: set a little larger) */
+  :root[data-face="stix"] body { font-family: "STIX Two Text", serif; font-size: 18px; }
+  :root[data-face="cmu"] body { font-family: "TeX Greek", "CMU Serif", serif; font-size: 18px; }
   pre { padding: 1rem; overflow-x: auto; background: #8881; border-radius: 6px; }
   code { background: #8881; padding: 0.1em 0.3em; border-radius: 4px; }
   pre code, pre code.hljs { background: none; padding: 0; }
@@ -2807,10 +2839,12 @@ function page(
     edit?: { checklist: boolean };
     /** The book the page is of: its tab gets the book's icon in place of mdBun's. */
     book?: string;
+    /** The type the page's prose is set in (a value of FACES); the system's if none. */
+    face?: string;
   } = {},
 ) {
   const html = `<!doctype html>
-<html lang="en">
+<html lang="en"${opts.face ? ` data-face="${opts.face}"` : ""}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -3292,6 +3326,8 @@ async function renderFile(path: string) {
   const { body, math, code } = renderMarkdown(source);
   // A file of a book says in its tab which book it is of: "Contents" is in every one of them.
   const book = await bookOf(dirname(path));
+  // (a file that is no chapter of a book may name its type itself, in its first lines)
+  const face = book.face || faceOf(source.slice(0, 512));
   const tab = tabOf(title, book);
   const checklist =
     basename(path) !== CHECKLIST && (await Bun.file(join(dirname(path), CHECKLIST)).exists());
@@ -3299,6 +3335,7 @@ async function renderFile(path: string) {
     math,
     code,
     book: book.title,
+    face,
     live: LIVE_RELOAD ? path : undefined,
     browse: dirUrl(dirname(path)),
     place: true,
@@ -3314,14 +3351,47 @@ const BOOK_FILE = "book.md";
  * The book a folder holds: its title ("" if the folder is no book), and whom it is by in a
  * word, an author's last name or a course's school, if book.md opens with a line
  * `<!-- pdf2md:by Lucid -->`. Change that line, or add it, to change the name: pdf2md keeps it.
+ * And the type its prose is set in, from a line `<!-- pdf2md:font times -->` among the first
+ * (see FACES).
  */
-async function bookOf(dir: string): Promise<{ title: string; by: string }> {
+async function bookOf(dir: string): Promise<{ title: string; by: string; face: string }> {
   const path = join(dir, BOOK_FILE);
   const title = await headingOf(path);
-  if (!title) return { title, by: "" };
+  if (!title) return { title, by: "", face: "" };
   const top = await Bun.file(path).slice(0, 512).text();
-  return { title, by: top.match(/^<!--\s*pdf2md:by\s+(.+?)\s*-->/)?.[1] ?? "" };
+  return { title, by: top.match(/^<!--\s*pdf2md:by\s+(.+?)\s*-->/)?.[1] ?? "", face: faceOf(top) };
 }
+
+/**
+ * The type a book's prose is set in, by what pdf2md found the book's own text set in: a free
+ * type like it, made with Greek letters (a reader of physics tells ν from v by them). The mark
+ * names the book's type; FACES says which of mdBun's types stands for it.
+ *
+ *   times            Times and its kin                          → STIX Two Text
+ *   computer-modern  TeX's Computer Modern (CMR, Latin Modern)  → CMU Serif
+ *   scan, handwriting, serif: a book with no type of its own     → STIX Two Text
+ *
+ * A file of no book, or of a book without the mark, keeps the system's type, with only its
+ * Greek letters from STIX Two Text (see CSS).
+ */
+const FACES: Record<string, string> = {
+  times: "stix",
+  "computer-modern": "cmu",
+  scan: "stix",
+  handwriting: "stix",
+  serif: "stix",
+};
+
+/** The face of a mark `<!-- pdf2md:font NAME -->` in this text ("" without one). */
+function faceOf(top: string): string {
+  const name = top.match(/^<!--\s*pdf2md:font\s+([\w-]+)\s*-->/m)?.[1]?.toLowerCase() ?? "";
+  return FACES[name] ?? (name ? "stix" : "");
+}
+
+// The types of FACES, served from mdBun's own folder (fonts/, each with its licence) so a
+// book looks the same without an internet connection and on a phone.
+const FONTS_URL = "/__fonts/";
+const FONTS_DIR = join(import.meta.dir, "fonts");
 
 /**
  * The name of a tab: whom the book is by, the file's title in quotes, the book's title, as in
@@ -5006,6 +5076,14 @@ const server = Bun.serve({
     // served, or refused, like any other file.
     if (pathname.startsWith("/__pdf/")) {
       return new Response(PDF_VIEWER, { headers: { "content-type": "text/html; charset=utf-8" } });
+    }
+    if (pathname.startsWith(FONTS_URL)) {
+      const name = pathname.slice(FONTS_URL.length);
+      const file = Bun.file(join(FONTS_DIR, name));
+      if (!/^[\w-]+\.woff2$/.test(name) || !(await file.exists())) return new Response("Not found", { status: 404 });
+      return new Response(file, {
+        headers: { "content-type": "font/woff2", "cache-control": "max-age=604800" },
+      });
     }
     if (pathname === BOOK_ICON_URL) {
       return new Response(bookIcon(url.searchParams.get("t") ?? ""), {
