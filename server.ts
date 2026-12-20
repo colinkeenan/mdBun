@@ -87,6 +87,9 @@ const CSS = `
      of it. Formulas keep the size they had, the prose takes theirs: 2 and $2$ look alike) */
   :root[data-face="stix"] body { font-family: "STIX Two Text", serif; font-size: 22.5px; }
   :root[data-face="cmu"] body { font-family: "TeX Greek", "CMU Serif", serif; font-size: 21.78px; }
+  /* A paragraph the book's PDF sets in (pdf2md's line <!-- pdf2md:indent --> above it): its
+     first line set in as far as the book's (book.md's <!-- pdf2md:indent 1.05em -->) */
+  p.indent { text-indent: var(--indent, 1.5em); }
   :root[data-face="stix"] .katex { font-size: 0.967em; }
   :root[data-face="cmu"] .katex { font-size: 1em; }
   pre { padding: 1rem; overflow-x: auto; background: #8881; border-radius: 6px; }
@@ -2855,10 +2858,12 @@ function page(
     face?: string;
     /** How wide its lines are (see measureOf), in pixels; 760 if not said. */
     measure?: number;
+    /** How far its paragraphs' first lines are set in (see indentOf), as "1.05em". */
+    indent?: string;
   } = {},
 ) {
   const html = `<!doctype html>
-<html lang="en"${opts.face ? ` data-face="${opts.face}"` : ""}${opts.measure ? ` style="--measure: ${opts.measure}px"` : ""}>
+<html lang="en"${opts.face ? ` data-face="${opts.face}"` : ""}${htmlStyle(opts)}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -3286,12 +3291,18 @@ function renderMarkdown(source: string, inner = false) {
   const { text: mathFree, stash } = protectMath(source);
   const { text, section } = extractFootnotes(mathFree);
   const html = Bun.markdown.html(text, MD_OPTIONS) + (section ? "\n" + section : "");
-  const body = emojify(renderAlerts(changedTables(restoreMath(html, stash))));
+  const body = emojify(renderAlerts(changedTables(indented(restoreMath(html, stash)))));
   return {
     body: inner ? body : wasShown(body),
     math: stash.length > 0,
     code: html.includes('<code class="language-'),
   };
+}
+
+// A paragraph whose first line the book's PDF sets in: pdf2md writes the line
+// <!-- pdf2md:indent --> right above it, and it is given class="indent" (see CSS).
+function indented(html: string): string {
+  return html.replace(/<!-- pdf2md:indent -->\s*<p>/g, '<p class="indent">');
 }
 
 // A table changed as a whole (mdBun's mark on the line under it, see editTable) is told from
@@ -3343,6 +3354,7 @@ async function renderFile(path: string) {
   // (a file that is no chapter of a book may name its type itself, in its first lines)
   const face = book.face || faceOf(source.slice(0, 512));
   const measure = book.face ? book.measure : measureOf(source.slice(0, 512), face);
+  const indent = book.title ? book.indent : indentOf(source.slice(0, 512));
   const tab = tabOf(title, book);
   const checklist =
     basename(path) !== CHECKLIST && (await Bun.file(join(dirname(path), CHECKLIST)).exists());
@@ -3352,6 +3364,7 @@ async function renderFile(path: string) {
     book: book.title,
     face,
     measure,
+    indent,
     live: LIVE_RELOAD ? path : undefined,
     browse: dirUrl(dirname(path)),
     place: true,
@@ -3372,7 +3385,7 @@ const BOOK_FILE = "book.md";
  */
 async function bookOf(
   dir: string,
-): Promise<{ title: string; by: string; face: string; measure?: number }> {
+): Promise<{ title: string; by: string; face: string; measure?: number; indent?: string }> {
   const path = join(dir, BOOK_FILE);
   const title = await headingOf(path);
   if (!title) return { title, by: "", face: "" };
@@ -3382,6 +3395,7 @@ async function bookOf(
     by: top.match(/^<!--\s*pdf2md:by\s+(.+?)\s*-->/)?.[1] ?? "",
     face: faceOf(top),
     measure: measureOf(top, faceOf(top)),
+    indent: indentOf(top),
   };
 }
 
@@ -3425,6 +3439,26 @@ function measureOf(top: string, face: string): number | undefined {
   const em = Number(top.match(/^<!--\s*pdf2md:measure\s+(\d+(?:\.\d+)?)em\s*-->/m)?.[1]);
   const size = FACE_SIZE[face];
   return em > 0 && size ? Math.round(em * size * 100) / 100 : undefined;
+}
+
+/**
+ * How far a paragraph marked as set in (see `indented`) has its first line set in: as far as
+ * the book's paragraphs are in its PDF, where book.md tells it in a line
+ * `<!-- pdf2md:indent 1.05em -->` among the first, in ems of the text's type. Undefined
+ * without it (1.5em: see CSS).
+ */
+function indentOf(top: string): string | undefined {
+  const em = top.match(/^<!--\s*pdf2md:indent\s+(\d+(?:\.\d+)?)em\s*-->/m)?.[1];
+  return em ? `${em}em` : undefined;
+}
+
+/** The style of <html>: how wide the page's lines are and how far its paragraphs are set in. */
+function htmlStyle(opts: { measure?: number; indent?: string }): string {
+  const parts = [
+    opts.measure ? `--measure: ${opts.measure}px` : "",
+    opts.indent ? `--indent: ${opts.indent}` : "",
+  ].filter(Boolean);
+  return parts.length ? ` style="${parts.join("; ")}"` : "";
 }
 
 // The types of FACES, served from mdBun's own folder (fonts/, each with its licence) so a
