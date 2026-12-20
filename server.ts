@@ -381,6 +381,22 @@ const CSS = `
                                             "actions actions" auto / minmax(22rem, 1fr) minmax(0, var(--measure, 760px)); }
     .edit-dialog.full .edit-shown { margin: 0.3rem 0 0.6rem; }
   }
+  /* Help for writing a note: each example as typed beside it as it looks; a click puts it in. */
+  .edit-dialog.edit-help { width: min(calc(var(--measure, 760px) + 12rem), calc(100vw - 2rem));
+                           height: calc(100dvh - 4rem); max-height: none; overflow: hidden; box-sizing: border-box; }
+  .edit-help form { display: flex; flex-direction: column; height: 100%; }
+  .edit-help-list { flex: 1; min-height: 0; overflow: hidden auto; }
+  .edit-help-shown { min-width: 0; }
+  .edit-help-item { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.2rem 1rem;
+                    padding: 0.5rem; border-top: 1px solid #8884; cursor: pointer; align-items: start; }
+  .edit-help-item:hover, .edit-help-item:focus { background: #8881; outline: 1px dashed var(--a-note); }
+  .edit-help-item > .edit-help-say { grid-column: 1 / -1; font-size: 0.85rem; opacity: 0.8; }
+  .edit-help-item > pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+                          font: 0.85rem/1.4 ui-monospace, monospace; }
+  .edit-help-item > .edit-help-shown > :first-child { margin-top: 0; }
+  .edit-help-item > .edit-help-shown > :last-child { margin-bottom: 0; }
+  @media (max-width: 600px) { .edit-help-item { grid-template-columns: minmax(0, 1fr); } }
+
   /* Your own notes (<details class="mine">) stand out from the book's text. */
   details.mine { border-color: var(--a-note); }
   details.mine > summary { color: var(--a-note); }
@@ -2098,7 +2114,7 @@ const EDIT_HEAD = String.raw`
             '<p class="edit-was"></p>' +
             '<textarea name="tex" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="The equation in TeX"></textarea>' +
             '<div class="edit-preview"></div>' + (plain ? "" : WHY),
-            plain ? "" :
+            plain ? '<button type="button" data-help="latex" title="How to write formulas and equations">LaTeX help</button>' :
             (before == null ? "" : '<button type="button" class="edit-undo">Undo this change</button>') +
             '<button type="button" data-then="note">Note after it…</button>' +
             '<button type="button" data-then="warning">Warning after it…</button>',
@@ -2111,6 +2127,7 @@ const EDIT_HEAD = String.raw`
               return now === tex && to === was ? null : { op: "math", where, now, to };
             });
           const area = form.elements.tex;
+          if (plain) helpButtons(form, area, true);
           const preview = form.querySelector(".edit-preview");
           const error = form.querySelector(".edit-error");
           area.value = tex;
@@ -2394,6 +2411,71 @@ const EDIT_HEAD = String.raw`
           form.elements.body.focus();
         }
 
+        // Help for writing (kind: "markdown" or "latex"): examples as typed beside them as they
+        // look, in a dialog over the one being written in. A click on one (or Enter) puts it
+        // where the cursor was in area: on lines of its own if it is a block, and without its
+        // dollar signs in an equation's box (tex), which holds TeX alone.
+        const helpBox = document.createElement("dialog");
+        helpBox.className = "edit-dialog edit-help";
+        document.body.append(helpBox);
+        function putIn(area, text, block) {
+          const s = area.selectionStart, e = area.selectionEnd, v = area.value;
+          let t = text;
+          if (block) {
+            const before = v.slice(0, s), after = v.slice(e);
+            if (before && !/\n\n$/.test(before)) t = (before.endsWith("\n") ? "\n" : "\n\n") + t;
+            if (after && !/^\n\n/.test(after)) t += after.startsWith("\n") ? "\n" : "\n\n";
+          }
+          area.focus();
+          area.setRangeText(t, s, e, "end");
+          area.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        async function openHelp(kind, area, tex) {
+          let got, math = null;
+          try {
+            got = await send({ op: "help", kind });
+            if (got.math) math = await mathTools();
+          } catch (err) { return; }
+          helpBox.innerHTML =
+            '<form method="dialog"><h2></h2><p class="edit-hint">Click an example to put it where your cursor is.</p>' +
+            '<div class="edit-help-list"></div>' +
+            '<div class="edit-actions"><span class="edit-gap"></span><button>Close</button></div></form>';
+          helpBox.querySelector("h2").textContent = got.title + " help";
+          const list = helpBox.querySelector(".edit-help-list");
+          for (const it of got.items) {
+            const item = document.createElement("div");
+            item.className = "edit-help-item";
+            item.tabIndex = 0;
+            item.setAttribute("role", "button");
+            const say = document.createElement("div"), code = document.createElement("pre"), shown = document.createElement("div");
+            say.className = "edit-help-say";
+            say.textContent = it.say;
+            code.textContent = it.src;
+            shown.className = "edit-help-shown";
+            shown.innerHTML = it.html;
+            item.append(say, code, shown);
+            const take = (e) => {
+              e.preventDefault();
+              helpBox.close();
+              // (in an equation's box: the formulas of the example, without the words around them)
+              if (tex) putIn(area, [...it.src.matchAll(/\$\$\n?([\s\S]*?)\n?\$\$|\$([^$]+)\$/g)].map((m) => m[1] || m[2]).join(", "), false);
+              else putIn(area, it.src, it.block);
+            };
+            item.addEventListener("click", take);
+            item.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") take(e); });
+            list.append(item);
+          }
+          if (math) math.set(list);
+          helpBox.showModal();
+          list.scrollTop = 0;
+        }
+        const HELP_BUTTONS =
+          '<button type="button" data-help="markdown" title="How to write headings, lists, tables, links and the like">Markdown help</button>' +
+          '<button type="button" data-help="latex" title="How to write formulas and equations">LaTeX help</button>';
+        function helpButtons(form, area, tex) {
+          for (const b of form.querySelectorAll("[data-help]")) b.addEventListener("click", () => openHelp(b.dataset.help, area, tex));
+        }
+
         // A note of your own (plain): its Markdown, written into the file as it is typed, with
         // what is written shown under it as it will look. "Write" is the whole file, on the
         // whole window; "Edit text" the paragraphs the selection is in, which go if it is
@@ -2409,13 +2491,14 @@ const EDIT_HEAD = String.raw`
           const was = whole ? got.source : got.text;
           const form = ask(whole ? "Write" : "Edit the text",
             '<textarea name="body" rows="10" aria-label="Markdown, with $math$" placeholder="Markdown, with $math$"></textarea>' + SHOWN,
-            FULL_BUTTON,
+            FULL_BUTTON + HELP_BUTTONS,
             (f) => {
               const now = f.elements.body.value;
               if (now.trim() === was.trim()) return null;
               return whole ? { op: "whole", source: was, now } : { op: "plain", where, source: was, now };
             });
           form.elements.body.value = was;
+          helpButtons(form, form.elements.body, false);
           showing(form, () => ({ op: "plainpreview", body: form.elements.body.value }));
           if (whole) fill(true);
           form.elements.body.focus();
@@ -5001,6 +5084,91 @@ function editPlain(src: string, edit: any): string {
   return before.trim() ? before.replace(/\s+$/, "") + "\n" : "";
 }
 
+// The help of a note's dialog: examples of Markdown and of LaTeX, each as it is typed and as it
+// looks, rendered as the page renders a note. A click on one puts it where the cursor is (see
+// openHelp in EDIT_HEAD); block: it stands on lines of its own.
+type HelpItem = { say: string; src: string; block?: boolean };
+const FENCE3 = "\x60\x60\x60";
+const HELP: Record<string, { title: string; items: HelpItem[] }> = {
+  markdown: {
+    title: "Markdown",
+    items: [
+      { say: "Headings: one # for the title, more for smaller ones", src: "# Title\n\n## Section\n\n### Subsection", block: true },
+      { say: "Bold, italic, both", src: "**bold**, *italic*, ***both***" },
+      { say: "Struck out", src: "~~struck out~~" },
+      { say: "Code in a sentence", src: "Run \x60md notes.md\x60 to see it." },
+      { say: "A link, and an address as it is", src: "[link text](https://example.com) or <https://example.com>" },
+      { say: "Another note in the same folder", src: "[my other note](other.md)" },
+      { say: "A picture in the same folder", src: "![what it shows](picture.png)" },
+      { say: "A paragraph: an empty line between paragraphs", src: "First paragraph.\n\nSecond paragraph.", block: true },
+      { say: "A new line in the same paragraph: \\ at the end of the line", src: "First line\\\nSecond line", block: true },
+      { say: "A list; two spaces in for one under it", src: "- First\n- Second\n  - Under the second", block: true },
+      { say: "A numbered list", src: "1. First\n2. Second\n3. Third", block: true },
+      { say: "A list of things to do", src: "- [ ] To do\n- [x] Done", block: true },
+      { say: "A table: the line of dashes ends its head; a colon on the right sets that column to the right", src: "| Name | Value |\n|------|------:|\n| a    |   1.5 |\n| b    |    20 |", block: true },
+      { say: "A table with formulas in it", src: "| Quantity | Formula |\n|---|---|\n| Energy | $E = mc^2$ |\n| Momentum | $p = \\hbar k$ |", block: true },
+      { say: "A quote", src: "> Quoted words.", block: true },
+      { say: "A box: also [!TIP], [!IMPORTANT], [!WARNING], [!CAUTION]", src: "> [!NOTE]\n> Something to notice.", block: true },
+      { say: "A footnote: its text goes to the end of the page", src: "A claim.[^1]\n\n[^1]: Where it comes from.", block: true },
+      { say: "A block of code, coloured by its language", src: FENCE3 + "python\nprint(\"hello\")\n" + FENCE3, block: true },
+      { say: "A line across the page", src: "---", block: true },
+      { say: "An emoji", src: ":smile: :thumbsup: :warning:" },
+    ],
+  },
+  latex: {
+    title: "LaTeX",
+    items: [
+      { say: "A formula in a sentence: between single $", src: String.raw`The energy is $E = mc^2$.` },
+      { say: "An equation on its own line: between $$ on lines of their own", src: "$$\nE = mc^2\n$$", block: true },
+      { say: "A numbered equation", src: String.raw`$$
+E = mc^2 \tag{1}
+$$`, block: true },
+      { say: "Powers and indices: braces round more than one letter", src: String.raw`$x^2$, $x_i$, $x^{n+1}$, $a_{ij}$, $x_1^2$` },
+      { say: "Fractions", src: String.raw`$\frac{a}{b}$, $\frac{1}{2}mv^2$, $\dfrac{1}{2}$ (full size)` },
+      { say: "Roots", src: String.raw`$\sqrt{x}$, $\sqrt[3]{x}$` },
+      { say: "Greek letters: a capital for the capital", src: String.raw`$\alpha, \beta, \gamma, \Gamma, \delta, \Delta, \epsilon, \varepsilon, \theta, \lambda, \mu, \nu, \pi, \rho, \sigma, \tau, \phi, \varphi, \chi, \psi, \Psi, \omega, \Omega$` },
+      { say: "Signs", src: String.raw`$\hbar, \nabla, \partial, \infty, \ell, \pm, \times, \cdot, \otimes, A^\dagger, x'$` },
+      { say: "Relations and arrows", src: String.raw`$=, \neq, \approx, \sim, \simeq, \equiv, \propto, <, \leq, \geq, \ll, \to, \Rightarrow, \leftrightarrow, \in$` },
+      { say: "Sums and integrals, with limits", src: String.raw`$$
+\sum_{n=0}^{\infty} a_n x^n, \qquad \int_0^1 f(x)\,dx, \qquad \oint \mathbf{E}\cdot d\mathbf{a}, \qquad \prod_{i=1}^N p_i
+$$`, block: true },
+      { say: "Derivatives", src: String.raw`$\frac{df}{dx}$, $\frac{\partial^2 \psi}{\partial x^2}$, $\dot{x}$, $\ddot{x}$, $f'(x)$` },
+      { say: "Vectors and accents", src: String.raw`$\mathbf{v}$, $\vec{v}$, $\hat{x}$, $\bar{z}$, $\tilde{a}$, $\boldsymbol{\sigma}$, $z^*$` },
+      { say: "Bras and kets", src: String.raw`$|\psi\rangle$, $\langle\phi|$, $\langle \phi | \psi \rangle$, $\langle a | H | b \rangle$` },
+      { say: "Brackets that grow with what they hold", src: String.raw`$\left( \frac{a}{b} \right)$, $\left[ \frac{a}{b} \right]$, $\left\{ \frac{a}{b} \right\}$, $\left| \frac{a}{b} \right|$` },
+      { say: "Functions: a backslash sets them upright", src: String.raw`$\sin\theta$, $\cos\omega t$, $\ln x$, $\exp(x)$, $e^{i\omega t}$, $\lim_{x \to 0}$` },
+      { say: "Words in a formula", src: String.raw`$E_\text{kin}$, $f(x) = 0 \text{ for } x < 0$` },
+      { say: "Space in a formula: thin, wider, wide", src: String.raw`$a\,b$, $a\;b$, $a\quad b$, $a\qquad b$` },
+      { say: "Other alphabets", src: String.raw`$\mathcal{O}(x^2)$, $\mathbb{R}$, $\mathscr{L}$, $\mathrm{d}x$` },
+      { say: "A matrix: & between columns, \\\\ ends a row (bmatrix for square brackets)", src: String.raw`$$
+\begin{pmatrix} a & b \\ c & d \end{pmatrix}
+$$`, block: true },
+      { say: "Lines lined up at &", src: String.raw`$$
+\begin{aligned}
+f(x) &= (x+1)^2 \\
+     &= x^2 + 2x + 1
+\end{aligned}
+$$`, block: true },
+      { say: "Cases", src: String.raw`$$
+f(x) = \begin{cases} 1 & x > 0 \\ 0 & x \le 0 \end{cases}
+$$`, block: true },
+    ],
+  },
+};
+
+/** The help of one kind, each example rendered as a note is. */
+function helpOf(kind: unknown) {
+  const help = HELP[String(kind)];
+  if (!help) throw new EditError("No such help.");
+  let math = false;
+  const items = help.items.map((it) => {
+    const r = renderMarkdown(it.src, true);
+    math ||= r.math;
+    return { say: it.say, src: it.src, block: !!it.block, html: r.body };
+  });
+  return { title: help.title, items, math };
+}
+
 /** "Write": the whole file as written in the dialog. */
 function editWhole(src: string, edit: any): string {
   if (typeof edit.source !== "string" || lf(src) !== edit.source) throw new EditError(CHANGED);
@@ -5422,6 +5590,7 @@ const server = Bun.serve({
         if (edit.op === "plainsource") return Response.json(peekPlain(await textOf(file), edit));
         if (edit.op === "wholesource") return Response.json({ source: lf(await textOf(file)) });
         if (edit.op === "plainpreview") return Response.json(previewPlain(edit));
+        if (edit.op === "help") return Response.json(helpOf(edit.kind));
         if (edit.op === "editor") return Response.json(await openEditor(file, await textOf(file), edit));
         await saveEdit(file, edit);
         return Response.json({ ok: true });

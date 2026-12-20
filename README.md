@@ -200,6 +200,7 @@ A Markdown file that pdf2md did not write has no original to match or improve, s
 * **Edit text**: select words and press it to edit the Markdown of the paragraphs they are in. Leave the box empty to delete those paragraphs.
 * **Click an equation** to edit its TeX.
 * **🔬** and **Editor** work as on any page.
+* **Markdown help** and **LaTeX help** (in Write and Edit text; LaTeX help also in an equation's box): examples of headings, lists, tables, links, boxes, and of fractions, sums, Greek, matrices, aligned lines and the like, each as typed beside how it looks. Click one to put it where your cursor is: a block on lines of its own, and in an equation's box only its TeX.
 
 A file counts as pdf2md's if it has a `<!-- pdf2md:` comment in it, or if its folder is one pdf2md wrote (a `book.md` that pdf2md wrote, or `.pdf2md-*` files beside it). Such files keep the full bar described above.
 
