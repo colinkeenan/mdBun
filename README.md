@@ -191,6 +191,18 @@ Two limits:
 
 Only pages served by mdBun can ask for changes, and only to `.md` files in folders opened with `md`.
 
+#### Notes of your own
+
+A Markdown file that pdf2md did not write has no original to match or improve, so its editing bar is plain: what you write goes into the file as you typed it, with no tags, no comments, no name, nothing about an original.
+
+* **New note**: `md idea.md` for a file that is not there yet makes it, empty, and opens it in **Write**. (Cancel leaves the empty file.) Any empty `.md` file opens in Write too.
+* **Write**: the whole file, on the whole window, with what you write shown beside it as it will look.
+* **Edit text**: select words and press it to edit the Markdown of the paragraphs they are in. Leave the box empty to delete those paragraphs.
+* **Click an equation** to edit its TeX.
+* **🔬** and **Editor** work as on any page.
+
+A file counts as pdf2md's if it has a `<!-- pdf2md:` comment in it, or if its folder is one pdf2md wrote (a `book.md` that pdf2md wrote, or `.pdf2md-*` files beside it). Such files keep the full bar described above.
+
 #### Fixing text
 
 A fix is of whatever you select in one paragraph: words, with the formulas among them and with their formatting. Where the book has "the $z-$ direction", select the formula and the word behind it, and the dialog shows

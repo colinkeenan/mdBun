@@ -31,8 +31,25 @@ async function kindOf(path: string): Promise<"file" | "dir" | null> {
   }
 }
 
+/**
+ * A Markdown file that doesn't exist yet, in a folder that does, is made, empty: `md note.md`
+ * starts a new note (its page opens the editor, see EDIT_HEAD). Anything else that isn't there
+ * stays not found.
+ */
+async function newNote(path: string): Promise<"file" | "dir" | null> {
+  const kind = await kindOf(path);
+  if (kind || !/\.(md|markdown)$/i.test(path) || (await kindOf(dirname(path))) !== "dir") return kind;
+  try {
+    await Bun.write(path, "");
+  } catch {
+    return null;
+  }
+  console.log(`Made ${path}`);
+  return "file";
+}
+
 const FILE = resolve(arg);
-const FILE_KIND = await kindOf(FILE);
+const FILE_KIND = await newNote(FILE);
 if (!FILE_KIND) {
   console.error(`Not found: ${FILE}`);
   process.exit(1);
@@ -1774,7 +1791,9 @@ const EDIT_HEAD = String.raw`
       const editing = () => root.hasAttribute("data-edit");
       // Text the file doesn't have as such: formulas, footnotes (moved to the end), our own controls.
       const SKIP = "script, style, dialog, button, .find-bar, .edit-bar, .was-tip, .math, .footnotes, .fnref, .alert-title";
-      const HINT = "Select words, or click an equation or a note.";
+      let HINT = "Select words, or click an equation or a note.";
+      // A note of your own (see plainNote on the server): Markdown only, with no marks.
+      let plain = false;
       const NOT_FOUND = "This selection can't be told apart on the page. Select a little more or less.";
       const texOf = new WeakMap(); // each formula's TeX, before KaTeX replaces it
       // What a change is for. The first is how fixes have always been written.
@@ -1980,6 +1999,8 @@ const EDIT_HEAD = String.raw`
         const dialog = document.querySelector("dialog.edit-dialog");
         if (!toggle || !bar || !dialog) return;
         const msg = bar.querySelector(".edit-msg");
+        plain = bar.hasAttribute("data-plain");
+        if (plain) HINT = "Write the whole file, or select words to edit their paragraphs, or click an equation.";
         let msgTimer;
         function say(text, bad) {
           clearTimeout(msgTimer);
@@ -2068,10 +2089,12 @@ const EDIT_HEAD = String.raw`
           // What the file tells of a change made to it before: whose it is, and what the
           // equation was (with that, the change can be undone).
           const by = el.dataset.by, before = el.dataset.was;
-          const form = ask("Correct this equation",
+          // (in a note of your own: the TeX and nothing else)
+          const form = ask(plain ? "Edit this equation" : "Correct this equation",
             '<p class="edit-was"></p>' +
             '<textarea name="tex" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="The equation in TeX"></textarea>' +
-            '<div class="edit-preview"></div>' + WHY,
+            '<div class="edit-preview"></div>' + (plain ? "" : WHY),
+            plain ? "" :
             (before == null ? "" : '<button type="button" class="edit-undo">Undo this change</button>') +
             '<button type="button" data-then="note">Note after it…</button>' +
             '<button type="button" data-then="warning">Warning after it…</button>',
@@ -2079,6 +2102,7 @@ const EDIT_HEAD = String.raw`
               if (f.dataset.undo) return { op: "math", where, undo: true };
               const now = f.elements.tex.value.trim();
               if (!now) throw new Error("The equation can't be empty.");
+              if (plain) return now === tex ? null : { op: "math", where, now };
               const to = f.elements.to.value;
               return now === tex && to === was ? null : { op: "math", where, now, to };
             });
@@ -2088,11 +2112,11 @@ const EDIT_HEAD = String.raw`
           area.value = tex;
           area.rows = Math.min(16, Math.max(3, tex.split("\n").length + 1));
           inked(area, false);
-          form.elements.to.value = was;
+          if (!plain) form.elements.to.value = was;
           const told = form.querySelector(".edit-was");
-          told.hidden = !by && before == null;
+          told.hidden = plain || (!by && before == null);
           function show() {
-            const improve = form.elements.to.value === "improve";
+            const improve = !plain && form.elements.to.value === "improve";
             preview.classList.toggle("improved", improve);
             told.textContent = (by ? "Changed by " + by + ". " : "") +
               (before == null ? "" : (improve ? "The original has: " : "As converted: ") + before);
@@ -2363,6 +2387,33 @@ const EDIT_HEAD = String.raw`
             });
           if (form.elements.marker) { try { form.elements.marker.checked = !!localStorage.getItem(MARK); } catch {} }
           showing(form, () => ({ kind, body: form.elements.body.value, title: note ? form.elements.title.value.trim() : "" }));
+          form.elements.body.focus();
+        }
+
+        // A note of your own (plain): its Markdown, written into the file as it is typed, with
+        // what is written shown under it as it will look. "Write" is the whole file, on the
+        // whole window; "Edit text" the paragraphs the selection is in, which go if it is
+        // left empty. The page sends what it was shown, and the server writes nothing over a
+        // file that has changed since.
+        async function openPlain(whole) {
+          let where = null, got;
+          try {
+            if (!whole) where = span(picked());
+            got = await send(whole ? { op: "wholesource" } : { op: "plainsource", where });
+          } catch (err) { say(err.message, true); return; }
+          say(HINT);
+          const was = whole ? got.source : got.text;
+          const form = ask(whole ? "Write" : "Edit the text",
+            '<textarea name="body" rows="10" aria-label="Markdown, with $math$" placeholder="Markdown, with $math$"></textarea>' + SHOWN,
+            FULL_BUTTON,
+            (f) => {
+              const now = f.elements.body.value;
+              if (now.trim() === was.trim()) return null;
+              return whole ? { op: "whole", source: was, now } : { op: "plain", where, source: was, now };
+            });
+          form.elements.body.value = was;
+          showing(form, () => ({ op: "plainpreview", body: form.elements.body.value }));
+          if (whole) fill(true);
           form.elements.body.focus();
         }
 
@@ -2645,6 +2696,8 @@ const EDIT_HEAD = String.raw`
           if (button.dataset.do === "source") { openSource(); return; }
           if (button.dataset.do === "editor") { openEditor(); return; }
           if (button.dataset.do === "next") { nextChange(); return; }
+          if (button.dataset.do === "whole") { openPlain(true); return; }
+          if (button.dataset.do === "plain") { openPlain(false); return; }
           let where;
           try { where = place(picked()); } catch (err) { say(err.message, true); return; }
           say(HINT);
@@ -2663,7 +2716,7 @@ const EDIT_HEAD = String.raw`
           // A note is changed as a whole, so a click anywhere in it opens the note: on an
           // equation or a fix in it too, which are changed in its Markdown. (Else a note that
           // holds nothing but an equation could not be changed or deleted.)
-          const note = e.target.closest("details.mine, .alert");
+          const note = plain ? null : e.target.closest("details.mine, .alert");
           if (note) {
             // Links in a note still work, and its title still opens and closes it.
             const own = e.target.closest("a, summary");
@@ -2672,18 +2725,43 @@ const EDIT_HEAD = String.raw`
           }
           const math = e.target.closest(".math[data-i]");
           if (math) { e.preventDefault(); openMath(math); return; }
-          const fix = e.target.closest("span.fix[data-was]");
+          const fix = plain ? null : e.target.closest("span.fix[data-was]");
           if (!fix) return;
           // Which fix of the file it is.
           e.preventDefault();
           askFix({ fix: [...document.querySelectorAll("span.fix[data-was]")].indexOf(fix), was: fix.dataset.was });
         });
+
+        // A new note, or one with nothing in it yet, opens in the editor.
+        if (plain && bar.hasAttribute("data-empty")) {
+          root.setAttribute("data-edit", "");
+          try { sessionStorage.setItem(KEY, "1"); } catch {}
+          openPlain(true);
+        }
       });
     })();
   </script>`;
 
-/** The edit button, the bar it shows, and the dialog; checklist: link to check-equations.md. */
-const editTools = (checklist: boolean) => `<button class="edit-toggle" type="button" aria-label="Edit: correct equations and text, add notes" title="Edit: correct equations and text, add notes"></button>
+/**
+ * The edit button, the bar it shows, and the dialog; checklist: link to check-equations.md.
+ * plain: the file is a note of your own (see plainNote), whose bar writes Markdown and nothing
+ * else; empty: it has nothing in it yet, and the page opens it in the editor.
+ */
+const editTools = (opts: { checklist: boolean; plain?: boolean; empty?: boolean }) =>
+  opts.plain ? plainTools(!!opts.empty) : bookTools(opts.checklist);
+
+const plainTools = (empty: boolean) => `<button class="edit-toggle" type="button" aria-label="Edit" title="Edit"></button>
+<div class="edit-bar" role="toolbar" aria-label="Editing" data-plain${empty ? " data-empty" : ""}>
+  <button type="button" data-do="whole" title="Write the whole file, with what you write shown as it will look">Write</button>
+  <button type="button" data-do="plain" title="Edit the Markdown of the paragraphs you selected words in">Edit text</button>
+  <button type="button" data-do="source" aria-label="See the Markdown of the selection" title="See the Markdown of the selection: how what you selected is written in the file">🔬</button>
+  <button type="button" data-do="editor" title="Open the file in your own editor, at the selection (or at what the window shows)">Editor</button>
+  <span class="edit-msg" aria-live="polite"></span>
+</div>
+<dialog class="edit-dialog" aria-label="Edit" data-katex="${KATEX}" data-math="${escapeHtml(PROTECT.source)}"></dialog>
+`;
+
+const bookTools = (checklist: boolean) => `<button class="edit-toggle" type="button" aria-label="Edit: correct equations and text, add notes" title="Edit: correct equations and text, add notes"></button>
 <div class="edit-bar" role="toolbar" aria-label="Editing">
   <button type="button" data-do="fix" title="Correct what you selected (words, with the formulas among them): where the conversion got it wrong, or where the original did">Fix text</button>
   <button type="button" data-do="note" title="Add a collapsible note of your own after the paragraph of the selected words">Note</button>
@@ -2907,7 +2985,7 @@ function page(
     /** Remember where the page was being read, and show the ↩️ button (see PLACE_HEAD). */
     place?: boolean;
     /** Show the edit button; checklist: the folder has a check-equations.md to link to. */
-    edit?: { checklist: boolean };
+    edit?: { checklist: boolean; plain?: boolean; empty?: boolean };
     /** The book the page is of: its tab gets the book's icon in place of mdBun's. */
     book?: string;
     /** The type the page's prose is set in (a value of FACES); the system's if none. */
@@ -2929,7 +3007,7 @@ function page(
 </head>
 <body>
 ${body}
-${opts.browse ? browseDialog(opts.browse) : ""}${opts.edit ? editTools(opts.edit.checklist) : ""}${opts.place ? BACK_BUTTON : ""}<button class="theme-toggle" type="button" aria-label="Switch between light and dark" title="Switch between light and dark"></button>
+${opts.browse ? browseDialog(opts.browse) : ""}${opts.edit ? editTools(opts.edit) : ""}${opts.place ? BACK_BUTTON : ""}<button class="theme-toggle" type="button" aria-label="Switch between light and dark" title="Switch between light and dark"></button>
 </body>
 </html>`;
   return new Response(html, {
@@ -3483,7 +3561,7 @@ async function renderFile(path: string) {
     live: LIVE_RELOAD ? path : undefined,
     browse: dirUrl(dirname(path)),
     place: true,
-    edit: { checklist },
+    edit: { checklist, plain: await plainNote(path, source), empty: !source.trim() },
   });
 }
 
@@ -4042,7 +4120,7 @@ const fromAttr = (s: string) =>
  * me: whose change it is. edit.undo: the equation is to be what it was before it was changed,
  * as the file keeps it (see changesIn).
  */
-function editMath(src: string, edit: any, book: boolean, me: string): string {
+function editMath(src: string, edit: any, book: boolean, me: string, plain = false): string {
   const { start, end } = locate(src, { math: edit.where?.math ?? {} });
   const written = src.slice(start, end);
   const { tex, indent: setBy } = texAt(src, { start, end });
@@ -4056,7 +4134,7 @@ function editMath(src: string, edit: any, book: boolean, me: string): string {
   // keep the delimiters and the line breaks inside them as they were
   const lead = inner.match(/^\s*/)![0];
   const trail = inner.trim() ? inner.match(/\s*$/)![0] : "";
-  const had = changesIn(src)({ start, end });
+  const had = plain ? null : changesIn(src)({ start, end });
   if (edit.undo && had?.was === undefined) {
     throw new EditError("The file doesn't keep what this equation was before it was changed.");
   }
@@ -4097,6 +4175,8 @@ function editMath(src: string, edit: any, book: boolean, me: string): string {
             : "This can't be saved as one formula: it must stay on one line, without a $ that isn't written \\$.",
     );
   }
+  // A note of your own gets the equation as written, and nothing more.
+  if (plain) return out;
   const change: Change | null = changed || to === "improve" ? { to, by: me, was: changed ? before : undefined } : null;
   const marked = markChange(out, same, change);
   const kept = book ? keepCorrection(marked, same, written, me) : marked;
@@ -4856,9 +4936,9 @@ function sourceSpan(src: string, where: any): Span {
   return { start, end };
 }
 
-/** The selection as written in the file, and the rest of its paragraphs before and after it. */
-function peekSource(src: string, edit: any) {
-  const { start, end } = sourceSpan(src, edit.where);
+/** The paragraphs the selection is in, and where in them the selection is. */
+function paragraphsAround(src: string, where: any): Span & { from: number; to: number } {
+  const { start, end } = sourceSpan(src, where);
   // The paragraphs it is in: from the empty line before it to the one after, taking the
   // whole of a code block or an equation that has empty lines of its own.
   let from = start;
@@ -4873,7 +4953,61 @@ function peekSource(src: string, edit: any) {
   const gap = /\r?\n[ \t]*\r?\n/g;
   gap.lastIndex = to;
   to = Math.max(to, gap.exec(src)?.index ?? src.trimEnd().length);
+  return { start, end, from, to };
+}
+
+/** The selection as written in the file, and the rest of its paragraphs before and after it. */
+function peekSource(src: string, edit: any) {
+  const { start, end, from, to } = paragraphsAround(src, edit.where);
   return { before: src.slice(from, start), picked: src.slice(start, end), after: src.slice(end, to) };
+}
+
+// A note of your own: a Markdown file that pdf2md didn't write, so that there is no original
+// document it stands for. It is edited as Markdown and nothing else: what is written is what
+// the file gets, with no tag or comment around it, no name, and nothing of matching or
+// improving an original. pdf2md's files are told by its marks in them, or by the folder they
+// are in: one pdf2md wrote (see convertedBook) or keeps its own files in (.pdf2md-kept and the
+// like), since many a chapter of a book holds no mark of its own.
+async function plainNote(file: string, src: string): Promise<boolean> {
+  if (/<!--\s*pdf2md:/.test(src)) return false;
+  const dir = dirname(file);
+  const names = await readdir(dir).catch(() => [] as string[]);
+  return !names.some((n) => n.startsWith(".pdf2md")) && !(await convertedBook(dir));
+}
+
+const lf = (text: string) => text.replace(/\r\n/g, "\n");
+
+/** "Edit text": the Markdown of the paragraphs the selection is in, to change. */
+function peekPlain(src: string, edit: any) {
+  const { from, to } = paragraphsAround(src, edit.where);
+  return { text: lf(src.slice(from, to)) };
+}
+
+/** Those paragraphs as written in the dialog (all of them gone, if it is left empty). */
+function editPlain(src: string, edit: any): string {
+  const { from, to } = paragraphsAround(src, edit.where);
+  if (typeof edit.source !== "string" || lf(src.slice(from, to)) !== edit.source) throw new EditError(CHANGED);
+  const now = lf(String(edit.now ?? "")).replace(/^\s*\n|\s+$/g, "");
+  if (now) return src.slice(0, from) + now + src.slice(to);
+  // (and the empty lines after them, so that no gap is left twice as wide)
+  const before = src.slice(0, from), after = src.slice(to).replace(/^\s+/, "");
+  if (after) return before + after;
+  return before.trim() ? before.replace(/\s+$/, "") + "\n" : "";
+}
+
+/** "Write": the whole file as written in the dialog. */
+function editWhole(src: string, edit: any): string {
+  if (typeof edit.source !== "string" || lf(src) !== edit.source) throw new EditError(CHANGED);
+  const now = lf(String(edit.now ?? "")).replace(/\s+$/, "");
+  return now ? now + "\n" : "";
+}
+
+/** What is being written in a note's dialog, as it will look. */
+function previewPlain(edit: any) {
+  const text = String(edit.body ?? "");
+  if (!text.trim()) return { html: "", math: false };
+  const { body, math } = renderMarkdown(text);
+  return { html: body, math };
 }
 
 // The "Editor" button: the file opened in the reader's own editor, at the selection.
@@ -5163,8 +5297,15 @@ function saveEdit(file: string, edit: any): Promise<void> {
   const run = editQueue.then(async () => {
     const src = await Bun.file(file).text();
     const me = await myName();
+    // A note of your own is only ever written as Markdown (see plainNote).
+    const plain = await plainNote(file, src);
     const out =
-      edit.op === "math" ? editMath(src, edit, await convertedBook(dirname(file)), me)
+      plain ? (
+        edit.op === "math" ? editMath(src, { ...edit, to: "match" }, false, me, true)
+        : edit.op === "plain" ? editPlain(src, edit)
+        : edit.op === "whole" ? editWhole(src, edit)
+        : null)
+      : edit.op === "math" ? editMath(src, edit, await convertedBook(dirname(file)), me)
       : edit.op === "fix" ? editFix(src, edit, me)
       : edit.op === "note" ? await editNote(src, edit, file, me)
       : edit.op === "renote" ? editOldNote(src, edit, me)
@@ -5229,7 +5370,7 @@ const server = Bun.serve({
         return new Response("Forbidden", { status: 403 });
       }
       const path = new URLSearchParams(await req.text()).get("path") ?? "";
-      const kind = path.startsWith("/") ? await kindOf(path) : null;
+      const kind = path.startsWith("/") ? await newNote(path) : null;
       if (!kind) return new Response(`Not found: ${path}\n`, { status: 404 });
       const full = resolve(path);
       const where = open(full, kind);
@@ -5272,6 +5413,9 @@ const server = Bun.serve({
         if (edit.op === "fixsource") return Response.json(peekFix(await Bun.file(file).text(), edit, await myName()));
         if (edit.op === "tablesource") return Response.json(peekTable(await Bun.file(file).text(), edit));
         if (edit.op === "tablepreview") return Response.json(previewTable(await Bun.file(file).text(), edit));
+        if (edit.op === "plainsource") return Response.json(peekPlain(await Bun.file(file).text(), edit));
+        if (edit.op === "wholesource") return Response.json({ source: lf(await Bun.file(file).text()) });
+        if (edit.op === "plainpreview") return Response.json(previewPlain(edit));
         if (edit.op === "editor") return Response.json(await openEditor(file, await Bun.file(file).text(), edit));
         await saveEdit(file, edit);
         return Response.json({ ok: true });
