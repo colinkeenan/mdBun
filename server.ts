@@ -320,6 +320,14 @@ const CSS = `
      as wide as the page's text where the window has the room for it. */
   .edit-dialog.noting { width: min(calc(var(--measure, 760px) + 2rem + 2px), calc(100vw - 2rem)); }
   .edit-shown { max-height: 40vh; overflow: auto; margin-bottom: 0.6rem; }
+  /* A table in its dialog: as wide as the page's text where the window has the room, its style
+     under "Styling", and under the boxes the table as it will look */
+  .edit-dialog.tabling { width: min(calc(var(--measure, 760px) + 2rem + 2px), calc(100vw - 2rem)); }
+  .edit-style textarea { width: 100%; box-sizing: border-box; font: 0.85rem/1.4 ui-monospace, monospace; }
+  .edit-hint { margin: 0.4rem 0; font-size: 0.85rem; opacity: 0.8; }
+  .edit-table-shown { max-height: 40vh; overflow: auto; margin: 0.6rem 0; padding: 0.3rem 0;
+                      border-top: 1px dashed #8886; border-bottom: 1px dashed #8886; }
+  .edit-table-shown[data-error]::before { content: attr(data-error); color: var(--a-caution); }
   .edit-shown:empty::before { content: "What you write is shown here as it will look on the page.";
                               color: #888; }
   .edit-shown > :first-child { margin-top: 0; }
@@ -2411,18 +2419,64 @@ const EDIT_HEAD = String.raw`
           const rows = got.rows.map((r) => ({ attrs: r.attrs, cells: r.cells.map((c) => ({ ...c, text: c.text.replace(/<br>/g, "\n") })) }));
           const start = JSON.stringify(rows);
           const whole = (r) => /\bclass=/.test(r.attrs);
+          // (its style, how it looks: shown under "Styling", see styledTables on the server)
           const form = ask("Edit this table",
-            '<p class="edit-was"></p><div class="edit-grid"></div>' + WHY,
-            got.undo ? '<button type="button" class="edit-undo">Undo the changes to this table</button>' : "",
+            '<p class="edit-was"></p><div class="edit-grid"></div>' +
+            '<div class="edit-style" hidden><p class="edit-hint">How the table looks, in CSS: <code>table</code> is the table, ' +
+            'any other selector is of what is in it (<code>td</code>, <code>tr:nth-child(2) td</code>, <code>tr.title td</code>).</p>' +
+            '<textarea name="style" rows="7" spellcheck="false" aria-label="The table\'s style (CSS)"></textarea></div>' +
+            '<div class="edit-table-shown" aria-label="The table as it will look"></div>' + WHY,
+            '<button type="button" class="edit-styling" aria-expanded="false">Styling</button>' +
+            (got.styleUndo ? '<button type="button" class="edit-style-undo">Undo the styling</button>' : "") +
+            (got.undo ? '<button type="button" class="edit-undo">Undo the changes to this table</button>' : ""),
             (f) => {
-              if (f.dataset.undo) return { op: "table", where, source: got.source, undo: true };
+              if (f.dataset.undo) return { op: "table", where, source: got.source, styleSource: got.style, undo: true };
+              if (f.dataset.styleUndo) return { op: "table", where, source: got.source, styleSource: got.style, styleUndo: true };
               read();
-              const to = f.elements.to.value;
-              if (JSON.stringify(rows) === start && to === got.to) return null;
+              const to = f.elements.to.value, style = f.elements.style.value;
+              const sameRows = JSON.stringify(rows) === start && to === got.to;
+              const sameStyle = style.replace(/\s+/g, " ").trim() === got.style.replace(/\s+/g, " ").trim();
+              if (sameRows && sameStyle) return null;
               if (!rows.some((r) => !whole(r) && r.cells.length)) throw new Error("A table needs a row of cells.");
-              return { op: "table", where, source: got.source, rows, to };
+              const out = { op: "table", where, source: got.source, styleSource: got.style };
+              if (!sameRows) { out.rows = rows; out.to = to; }
+              if (!sameStyle) out.style = style;
+              return out;
             });
+          dialog.classList.add("tabling");
           form.elements.to.value = got.to;
+          form.elements.style.value = got.style;
+          const styling = form.querySelector(".edit-style");
+          const toggle = form.querySelector(".edit-styling");
+          toggle.addEventListener("click", () => {
+            styling.hidden = !styling.hidden;
+            toggle.setAttribute("aria-expanded", String(!styling.hidden));
+            if (!styling.hidden) form.elements.style.focus();
+          });
+          const styleUndo = form.querySelector(".edit-style-undo");
+          if (styleUndo) styleUndo.addEventListener("click", () => { form.dataset.styleUndo = "1"; form.requestSubmit(); });
+          // The table as it will look, its cells and its style as they stand in the dialog.
+          const shown = form.querySelector(".edit-table-shown");
+          shown.addEventListener("click", (e) => { if (e.target.closest("a")) e.preventDefault(); });
+          let timer = 0, asked = 0;
+          async function show() {
+            const n = ++asked;
+            read();
+            let seen, math = null;
+            try {
+              seen = await send({ op: "tablepreview", where, rows, style: form.elements.style.value });
+              if (seen.math) math = await mathTools();
+            } catch (err) {
+              if (n === asked) shown.dataset.error = err.message;
+              return;
+            }
+            if (n !== asked || !form.isConnected) return;
+            delete shown.dataset.error;
+            shown.innerHTML = seen.html;
+            if (math) math.set(shown);
+          }
+          const later = () => { clearTimeout(timer); timer = setTimeout(show, 250); };
+          form.addEventListener("input", later);
           form.querySelector(".edit-was").textContent = (got.by ? "Changed by " + got.by + ". " : "") +
             "Each box is a cell, in Markdown: $\`…\`$ for a formula, a new line for a line break. + adds a row or column after it, ✕ takes it away.";
           const grid = form.querySelector(".edit-grid");
@@ -2468,8 +2522,10 @@ const EDIT_HEAD = String.raw`
               });
             });
             grid.replaceChildren(t);
+            if (typeof later === "function") later();
           }
           draw();
+          show();
           const undo = form.querySelector(".edit-undo");
           if (undo) undo.addEventListener("click", () => { form.dataset.undo = "1"; form.requestSubmit(); });
         }
@@ -3291,7 +3347,7 @@ function renderMarkdown(source: string, inner = false) {
   const { text: mathFree, stash } = protectMath(source);
   const { text, section } = extractFootnotes(mathFree);
   const html = Bun.markdown.html(text, MD_OPTIONS) + (section ? "\n" + section : "");
-  const body = emojify(renderAlerts(changedTables(indented(restoreMath(html, stash)))));
+  const body = emojify(renderAlerts(changedTables(styledTables(indented(restoreMath(html, stash))))));
   return {
     body: inner ? body : wasShown(body),
     math: stash.length > 0,
@@ -3303,6 +3359,65 @@ function renderMarkdown(source: string, inner = false) {
 // <!-- pdf2md:indent --> right above it, and it is given class="indent" (see CSS).
 function indented(html: string): string {
   return html.replace(/<!-- pdf2md:indent -->\s*<p>/g, '<p class="indent">');
+}
+
+// A table's style: how the table looks in the book's PDF, as pdf2md writes it on the lines
+// right above the table (under its key), or as the reader changed it in the table dialog
+// (by="…", and was="…": the style it replaced, which Undo puts back). It is CSS: `table` is
+// the table itself, any other selector is of what is in it, and the page sets it for that
+// table only (an id of its own, see scopeCss). To other programs it is a comment.
+const STYLE_OPEN = "<!-- pdf2md:style";
+const TABLE_STYLE_HTML = /<!-- pdf2md:style((?: [a-z]+="[^"]*")*)[ \t]*\r?\n([\s\S]*?)-->\s*<table\b/g;
+let styledCount = 0;
+
+function styledTables(html: string): string {
+  return html.replace(TABLE_STYLE_HTML, (_m, attrs: string, css: string) => {
+    const id = `t-style-${++styledCount}`;
+    const scoped = scopeCss(css, "#" + id);
+    const by = markSays(attrs, "by");
+    return (scoped ? `<style>${scoped}</style>\n` : "") +
+      `<table id="${id}" data-styled${by ? ` data-style-by="${escapeHtml(by)}"` : ""}`;
+  });
+}
+
+/** Why a style can't be taken ("" if it can): what would break out of its comment or its table. */
+function badCss(css: string): string {
+  if (/-->|--|</.test(css)) return 'A style can\'t hold "<" or two hyphens in a row.';
+  if (/@|\\|url\s*\(|expression\s*\(/i.test(css)) return "A style can't hold @, \\, url( or expression(.";
+  return "";
+}
+
+/** A table's CSS for that table only: each selector put under `scope` (its id). */
+function scopeCss(css: string, scope: string): string {
+  if (badCss(css)) return "";
+  const out: string[] = [];
+  for (const rule of css.split("}")) {
+    const at = rule.indexOf("{");
+    if (at < 0) continue;
+    const sels = rule.slice(0, at).split(",").map((x) => x.trim()).filter(Boolean);
+    const body = rule.slice(at + 1).trim();
+    if (!sels.length || !body) continue;
+    out.push(sels.map((x) => (/^table\b/.test(x) ? scope + x.slice(5) : `${scope} ${x}`)).join(", ") + ` { ${body} }`);
+  }
+  return out.join("\n");
+}
+
+/** The style right above a table that begins at `start` in the file, if it has one. */
+function styleAbove(src: string, start: number): (Span & { css: string; by: string; was?: string }) | null {
+  const open = src.lastIndexOf(STYLE_OPEN, start);
+  if (open < 0) return null;
+  const close = src.indexOf("-->", open);
+  if (close < 0 || close > start || src.slice(close + 3, start).trim()) return null;
+  const m = src.slice(open, close).match(/^<!-- pdf2md:style((?: [a-z]+="[^"]*")*)[ \t]*\r?\n([\s\S]*)$/);
+  if (!m) return null;
+  return { start: open, end: start, css: m[2].replace(/\r\n/g, "\n"), by: markSays(m[1], "by"), was: markSays(m[1], "was") };
+}
+
+/** A style as the file writes it, whose it is and what it replaced said on its first line. */
+function styleComment(css: string, by: string, was: string | undefined): string {
+  const body = css.replace(/\r\n/g, "\n").trim();
+  return STYLE_OPEN + (by ? ` by="${markAttr(by)}"` : "") + (was !== undefined ? ` was="${markAttr(was)}"` : "") +
+    "\n" + (body ? body + "\n" : "") + "-->\n";
 }
 
 // A table changed as a whole (mdBun's mark on the line under it, see editTable) is told from
@@ -4375,28 +4490,23 @@ function tableTarget(src: string, where: any) {
   const mark: (Change & Span) | null = m
     ? { start: span.end, end: span.end + m[0].length, to: m[1] === "improved" ? "improve" : "match", by: markSays(m[2], "by"), was: markSays(m[2], "was") }
     : null;
-  return { span, html, parts, mark };
+  return { span, html, parts, mark, style: styleAbove(src, span.start) };
 }
 
 /** What the table dialog shows. */
 function peekTable(src: string, edit: any) {
-  const { html, parts, mark } = tableTarget(src, edit.where);
-  return { source: html.replace(/\r\n/g, "\n"), rows: parts.rows, to: mark?.to ?? "match", by: mark?.by ?? "", undo: mark?.was !== undefined };
+  const { html, parts, mark, style } = tableTarget(src, edit.where);
+  return {
+    source: html.replace(/\r\n/g, "\n"), rows: parts.rows, to: mark?.to ?? "match", by: mark?.by ?? "", undo: mark?.was !== undefined,
+    style: style?.css ?? "", styleBy: style?.by ?? "", styleUndo: style?.was !== undefined,
+  };
 }
 
-function editTable(src: string, edit: any, me: string): string {
-  const { span, html, parts, mark } = tableTarget(src, edit.where);
-  if (edit.source !== html.replace(/\r\n/g, "\n")) throw new EditError(CHANGED);
-  const end = mark ? mark.end : span.end;
-  // (the table as it was before anyone changed it)
-  const original = mark?.was ?? html;
-  if (edit.undo) {
-    if (mark?.was === undefined) throw new EditError("This table's earlier form isn't in the file: change it by hand.");
-    return src.slice(0, span.start) + mark.was + src.slice(end);
-  }
+/** The rows a table dialog sends, as the file will write them; or why they can't be. */
+function sentRows(edit: any): TableRow[] {
   if (!Array.isArray(edit.rows) || !edit.rows.length) throw new EditError("A table needs a row.");
   const BAD = /<\/?(table|tr|td|th)\b/i;
-  const rows: TableRow[] = edit.rows.map((r: any) => {
+  return edit.rows.map((r: any) => {
     const attrs = String(r?.attrs ?? "");
     if (/[<>]/.test(attrs) || !Array.isArray(r?.cells)) throw new EditError("Unknown change.");
     return {
@@ -4413,12 +4523,54 @@ function editTable(src: string, edit: any, me: string): string {
       }),
     };
   });
-  const now = tableHtml(parts.open, parts.colgroup, rows);
+}
+
+/** The table of the dialog as it will look: its rows as sent, with the style as sent. */
+function previewTable(src: string, edit: any) {
+  const { parts } = tableTarget(src, edit.where);
+  const css = String(edit.style ?? "");
+  const why = badCss(css);
+  if (why) throw new EditError(why);
+  const text = (css.trim() ? styleComment(css, "", undefined) : "") + tableHtml(parts.open, parts.colgroup, sentRows(edit));
+  const { body, math } = renderMarkdown(text);
+  return { html: body, math };
+}
+
+function editTable(src: string, edit: any, me: string): string {
+  const { span, html, parts, mark, style } = tableTarget(src, edit.where);
+  if (edit.source !== html.replace(/\r\n/g, "\n")) throw new EditError(CHANGED);
+  if (edit.styleSource !== undefined && edit.styleSource !== (style?.css ?? "")) throw new EditError(CHANGED);
+  const end = mark ? mark.end : span.end;
+  // (the table as it was before anyone changed it)
+  const original = mark?.was ?? html;
+  // The style, which stands above the table: changed, put back, or as it was.
+  let above = "";
+  if (edit.styleUndo) {
+    if (style?.was === undefined) throw new EditError("This table's earlier style isn't in the file: change it by hand.");
+    above = styleComment(style.was, "", undefined);
+  } else if (edit.style !== undefined && String(edit.style).replace(/\s+/g, " ").trim() !== (style?.css ?? "").replace(/\s+/g, " ").trim()) {
+    const css = String(edit.style);
+    const why = badCss(css);
+    if (why) throw new EditError(why);
+    // (back to the style it replaced: that one again, as the conversion wrote it)
+    const was = style?.was ?? style?.css;
+    above = was !== undefined && css.replace(/\s+/g, " ").trim() === was.replace(/\s+/g, " ").trim()
+      ? styleComment(was, "", undefined)
+      : styleComment(css, me, was);
+  }
+  const head = above ? src.slice(0, style ? style.start : span.start) + above : src.slice(0, span.start);
+  if (edit.undo) {
+    if (mark?.was === undefined) throw new EditError("This table's earlier form isn't in the file: change it by hand.");
+    return head + mark.was + src.slice(end);
+  }
+  if (edit.rows === undefined) return head + src.slice(span.start);
+  const now = tableHtml(parts.open, parts.colgroup, sentRows(edit));
   const squash = (s: string) => s.replace(/\s+/g, " ").trim();
   // As it was again: no change (an earlier one is undone).
-  if (squash(now) === squash(original)) return src.slice(0, span.start) + original + src.slice(end);
+  if (squash(now) === squash(original)) return head + original + src.slice(end);
+  if (squash(now) === squash(html)) return head + src.slice(span.start);
   const to = edit.to === "improve" ? "improve" : "match";
-  return src.slice(0, span.start) + now + "\n" + markOf({ to, by: me || undefined, was: original }) + src.slice(end);
+  return head + now + "\n" + markOf({ to, by: me || undefined, was: original }) + src.slice(end);
 }
 
 /**
@@ -5119,6 +5271,7 @@ const server = Bun.serve({
         if (edit.op === "source") return Response.json(peekSource(await Bun.file(file).text(), edit));
         if (edit.op === "fixsource") return Response.json(peekFix(await Bun.file(file).text(), edit, await myName()));
         if (edit.op === "tablesource") return Response.json(peekTable(await Bun.file(file).text(), edit));
+        if (edit.op === "tablepreview") return Response.json(previewTable(await Bun.file(file).text(), edit));
         if (edit.op === "editor") return Response.json(await openEditor(file, await Bun.file(file).text(), edit));
         await saveEdit(file, edit);
         return Response.json({ ok: true });
