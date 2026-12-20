@@ -88,6 +88,11 @@ const CSS = `
   blockquote { margin-left: 0; padding-left: 1rem; border-left: 4px solid #8885; color: #888; }
   table { border-collapse: collapse; }
   th, td { border: 1px solid #8885; padding: 0.4rem 0.8rem; }
+  /* (a cell's text written as a paragraph has no room over or under it: the
+     rows are as tall as their text, as a book sets them; paragraphs within
+     one cell keep the room between them) */
+  :is(th, td) > :first-child { margin-top: 0; }
+  :is(th, td) > :last-child { margin-bottom: 0; }
   img { max-width: 100%; }
   a { color: #3b82f6; }
   details { border: 1px solid #8885; border-radius: 6px; padding: 0.5rem 1rem; margin: 1rem 0; }
