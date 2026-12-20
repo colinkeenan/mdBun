@@ -32,20 +32,24 @@ async function kindOf(path: string): Promise<"file" | "dir" | null> {
 }
 
 /**
- * A Markdown file that doesn't exist yet, in a folder that does, is made, empty: `md note.md`
- * starts a new note (its page opens the editor, see EDIT_HEAD). Anything else that isn't there
- * stays not found.
+ * A Markdown file that doesn't exist yet, in a folder that does, is a new note: `md note.md`
+ * shows it as an empty page that opens the editor (see EDIT_HEAD), and the file is made when
+ * it is first saved. Until then it is only in this list. Anything else that isn't there stays
+ * not found.
  */
+const newNotes = new Set<string>();
+
 async function newNote(path: string): Promise<"file" | "dir" | null> {
   const kind = await kindOf(path);
   if (kind || !/\.(md|markdown)$/i.test(path) || (await kindOf(dirname(path))) !== "dir") return kind;
-  try {
-    await Bun.write(path, "");
-  } catch {
-    return null;
-  }
-  console.log(`Made ${path}`);
+  newNotes.add(path);
   return "file";
+}
+
+/** What a page's file holds: nothing for a new note that hasn't been saved yet. */
+async function textOf(path: string): Promise<string> {
+  if (newNotes.has(path) && !(await Bun.file(path).exists())) return "";
+  return Bun.file(path).text();
 }
 
 const FILE = resolve(arg);
@@ -3538,7 +3542,7 @@ const CHECKLIST = "check-equations.md";
 
 // Re-read the file on every request so edits show up on refresh.
 async function renderFile(path: string) {
-  const source = await Bun.file(path).text();
+  const source = await textOf(path);
   const title =
     plainHeading(source.match(/^#\s+(.+)$/m)?.[1] ?? "") || basename(path, extname(path));
   const { body, math, code } = renderMarkdown(source);
@@ -4970,6 +4974,8 @@ function peekSource(src: string, edit: any) {
 // like), since many a chapter of a book holds no mark of its own.
 async function plainNote(file: string, src: string): Promise<boolean> {
   if (/<!--\s*pdf2md:/.test(src)) return false;
+  // (nothing in it yet is nothing of pdf2md's, in a book's folder too)
+  if (!src.trim()) return true;
   const dir = dirname(file);
   const names = await readdir(dir).catch(() => [] as string[]);
   return !names.some((n) => n.startsWith(".pdf2md")) && !(await convertedBook(dir));
@@ -5295,7 +5301,7 @@ let editQueue: Promise<unknown> = Promise.resolve();
 
 function saveEdit(file: string, edit: any): Promise<void> {
   const run = editQueue.then(async () => {
-    const src = await Bun.file(file).text();
+    const src = await textOf(file);
     const me = await myName();
     // A note of your own is only ever written as Markdown (see plainNote).
     const plain = await plainNote(file, src);
@@ -5401,22 +5407,22 @@ const server = Bun.serve({
       }
       const edit = await req.json().catch(() => null);
       const file = typeof edit?.path === "string" ? safePath(edit.path) : null;
-      if (!file || !MD_FILE.test(file) || (await kindOf(file)) !== "file") {
+      if (!file || !MD_FILE.test(file) || ((await kindOf(file)) !== "file" && !newNotes.has(file))) {
         return Response.json({ error: "This file can't be edited." }, { status: 404 });
       }
       try {
         // Not a change: the Markdown of a note or of the selection, or a note as it will look,
         // for the page to show.
-        if (edit.op === "peek") return Response.json(peekNote(await Bun.file(file).text(), edit));
-        if (edit.op === "preview") return Response.json(previewNote(await Bun.file(file).text(), edit, await myName()));
-        if (edit.op === "source") return Response.json(peekSource(await Bun.file(file).text(), edit));
-        if (edit.op === "fixsource") return Response.json(peekFix(await Bun.file(file).text(), edit, await myName()));
-        if (edit.op === "tablesource") return Response.json(peekTable(await Bun.file(file).text(), edit));
-        if (edit.op === "tablepreview") return Response.json(previewTable(await Bun.file(file).text(), edit));
-        if (edit.op === "plainsource") return Response.json(peekPlain(await Bun.file(file).text(), edit));
-        if (edit.op === "wholesource") return Response.json({ source: lf(await Bun.file(file).text()) });
+        if (edit.op === "peek") return Response.json(peekNote(await textOf(file), edit));
+        if (edit.op === "preview") return Response.json(previewNote(await textOf(file), edit, await myName()));
+        if (edit.op === "source") return Response.json(peekSource(await textOf(file), edit));
+        if (edit.op === "fixsource") return Response.json(peekFix(await textOf(file), edit, await myName()));
+        if (edit.op === "tablesource") return Response.json(peekTable(await textOf(file), edit));
+        if (edit.op === "tablepreview") return Response.json(previewTable(await textOf(file), edit));
+        if (edit.op === "plainsource") return Response.json(peekPlain(await textOf(file), edit));
+        if (edit.op === "wholesource") return Response.json({ source: lf(await textOf(file)) });
         if (edit.op === "plainpreview") return Response.json(previewPlain(edit));
-        if (edit.op === "editor") return Response.json(await openEditor(file, await Bun.file(file).text(), edit));
+        if (edit.op === "editor") return Response.json(await openEditor(file, await textOf(file), edit));
         await saveEdit(file, edit);
         return Response.json({ ok: true });
       } catch (err) {
@@ -5479,6 +5485,11 @@ const server = Bun.serve({
     }
 
     const kind = await kindOf(target);
+    // (a new note, not yet saved: see newNote)
+    if (!kind && newNotes.has(target)) {
+      watchFolderOf(target);
+      return renderFile(target);
+    }
     if (kind === "dir") {
       // Without the trailing slash, relative links in the listing would point at the parent.
       if (!pathname.endsWith("/")) return Response.redirect(pathname + "/" + url.search, 302);
