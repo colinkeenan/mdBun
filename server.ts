@@ -48,7 +48,8 @@ const CSS = `
   body { background: Canvas; color: CanvasText; }
   /* (a word longer than a line, such as a web address on a phone, is broken: the page is
      not made wider than the window for it) */
-  body { max-width: 760px; margin: 2rem auto; padding: 0 1rem;
+  /* (as wide as the lines of the book's PDF, where pdf2md has measured them: see measureOf) */
+  body { max-width: var(--measure, 760px); margin: 2rem auto; padding: 0 1rem;
          font: 16px/1.6 "mdBun Greek", system-ui, sans-serif; overflow-wrap: break-word; }
   /* The types of a book (see FACES), and Greek letters for the system's type: in many a
      sans-serif type ν is v with a curve, not to be told apart at the size of text. */
@@ -237,7 +238,7 @@ const CSS = `
                         overflow-wrap: normal; overflow-x: auto; }
   .was-tip .was-shown .math.display { margin: 0.2rem 0; }
   /* (a displayed equation is compared with one as wide as the page's) */
-  .was-tip.wide { max-width: min(760px, calc(100vw - 1rem)); }
+  .was-tip.wide { max-width: min(var(--measure, 760px), calc(100vw - 1rem)); }
   @media print { .was-tip { display: none; } }
   :root[data-edit] details.mine, :root[data-edit] .alert { cursor: pointer; }
   :root[data-edit] details.mine:hover, :root[data-edit] .alert:hover {
@@ -314,7 +315,7 @@ const CSS = `
   .tex-b, .tex-c, .tex-d { color: #888; }
   /* A note in its dialog: under the words, the note as it will look on the page (.edit-shown),
      as wide as the page's text where the window has the room for it. */
-  .edit-dialog.noting { width: min(calc(760px + 2rem + 2px), calc(100vw - 2rem)); }
+  .edit-dialog.noting { width: min(calc(var(--measure, 760px) + 2rem + 2px), calc(100vw - 2rem)); }
   .edit-shown { max-height: 40vh; overflow: auto; margin-bottom: 0.6rem; }
   .edit-shown:empty::before { content: "What you write is shown here as it will look on the page.";
                               color: #888; }
@@ -337,7 +338,7 @@ const CSS = `
   .edit-dialog.full .edit-title { grid-area: title; }
   .edit-dialog.full .edit-code { grid-area: body; }
   .edit-dialog.full .edit-code textarea { height: 100%; resize: none; }
-  .edit-dialog.full .edit-shown { grid-area: shown; max-height: none; width: 100%; max-width: 760px;
+  .edit-dialog.full .edit-shown { grid-area: shown; max-height: none; width: 100%; max-width: var(--measure, 760px);
                                   justify-self: center; }
   .edit-dialog.full .edit-marker { grid-area: marker; }
   .edit-dialog.full .edit-error { grid-area: error; }
@@ -345,7 +346,7 @@ const CSS = `
   @media (min-width: 1200px) {
     .edit-dialog.full form { grid-template: "head head" auto "title shown" auto "body shown" minmax(0, 1fr)
                                             "marker marker" auto "error error" auto
-                                            "actions actions" auto / minmax(22rem, 1fr) minmax(0, 760px); }
+                                            "actions actions" auto / minmax(22rem, 1fr) minmax(0, var(--measure, 760px)); }
     .edit-dialog.full .edit-shown { margin: 0.3rem 0 0.6rem; }
   }
   /* Your own notes (<details class="mine">) stand out from the book's text. */
@@ -2852,10 +2853,12 @@ function page(
     book?: string;
     /** The type the page's prose is set in (a value of FACES); the system's if none. */
     face?: string;
+    /** How wide its lines are (see measureOf), in pixels; 760 if not said. */
+    measure?: number;
   } = {},
 ) {
   const html = `<!doctype html>
-<html lang="en"${opts.face ? ` data-face="${opts.face}"` : ""}>
+<html lang="en"${opts.face ? ` data-face="${opts.face}"` : ""}${opts.measure ? ` style="--measure: ${opts.measure}px"` : ""}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -3339,6 +3342,7 @@ async function renderFile(path: string) {
   const book = await bookOf(dirname(path));
   // (a file that is no chapter of a book may name its type itself, in its first lines)
   const face = book.face || faceOf(source.slice(0, 512));
+  const measure = book.face ? book.measure : measureOf(source.slice(0, 512), face);
   const tab = tabOf(title, book);
   const checklist =
     basename(path) !== CHECKLIST && (await Bun.file(join(dirname(path), CHECKLIST)).exists());
@@ -3347,6 +3351,7 @@ async function renderFile(path: string) {
     code,
     book: book.title,
     face,
+    measure,
     live: LIVE_RELOAD ? path : undefined,
     browse: dirUrl(dirname(path)),
     place: true,
@@ -3363,14 +3368,21 @@ const BOOK_FILE = "book.md";
  * word, an author's last name or a course's school, if book.md opens with a line
  * `<!-- pdf2md:by Lucid -->`. Change that line, or add it, to change the name: pdf2md keeps it.
  * And the type its prose is set in, from a line `<!-- pdf2md:font times -->` among the first
- * (see FACES).
+ * (see FACES), and how wide its lines are (see measureOf).
  */
-async function bookOf(dir: string): Promise<{ title: string; by: string; face: string }> {
+async function bookOf(
+  dir: string,
+): Promise<{ title: string; by: string; face: string; measure?: number }> {
   const path = join(dir, BOOK_FILE);
   const title = await headingOf(path);
   if (!title) return { title, by: "", face: "" };
   const top = await Bun.file(path).slice(0, 512).text();
-  return { title, by: top.match(/^<!--\s*pdf2md:by\s+(.+?)\s*-->/)?.[1] ?? "", face: faceOf(top) };
+  return {
+    title,
+    by: top.match(/^<!--\s*pdf2md:by\s+(.+?)\s*-->/)?.[1] ?? "",
+    face: faceOf(top),
+    measure: measureOf(top, faceOf(top)),
+  };
 }
 
 /**
@@ -3397,6 +3409,22 @@ const FACES: Record<string, string> = {
 function faceOf(top: string): string {
   const name = top.match(/^<!--\s*pdf2md:font\s+([\w-]+)\s*-->/m)?.[1]?.toLowerCase() ?? "";
   return FACES[name] ?? (name ? "stix" : "");
+}
+
+/** The size of the prose in each of FACES, in pixels, as the CSS sets it. */
+const FACE_SIZE: Record<string, number> = { stix: 22.5, cmu: 21.78 };
+
+/**
+ * How wide the lines of a page are, in pixels: as wide as the lines of the book's PDF, where
+ * book.md tells it in a line `<!-- pdf2md:measure 31.48em -->` among the first. pdf2md
+ * measures it in ems of the type the prose is set in here (`face`), as the width at which the
+ * most of the PDF's prose lines break here where they break in the PDF. Undefined without it
+ * (760px: see CSS), or for a page in the system's type, whose letters are of other widths.
+ */
+function measureOf(top: string, face: string): number | undefined {
+  const em = Number(top.match(/^<!--\s*pdf2md:measure\s+(\d+(?:\.\d+)?)em\s*-->/m)?.[1]);
+  const size = FACE_SIZE[face];
+  return em > 0 && size ? Math.round(em * size * 100) / 100 : undefined;
 }
 
 // The types of FACES, served from mdBun's own folder (fonts/, each with its licence) so a
