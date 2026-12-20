@@ -79,9 +79,15 @@ const CSS = `
   @font-face { font-family: "TeX Greek"; font-weight: 700;
                src: url("/__fonts/KaTeX_Math-BoldItalic.woff2") format("woff2");
                unicode-range: U+03B1-03C9, U+03D1, U+03D5, U+03D6, U+03F1, U+03F5; }
-  /* (a serif type looks smaller than a sans-serif one of the same size: set a little larger) */
-  :root[data-face="stix"] body { font-family: "STIX Two Text", serif; font-size: 18px; }
-  :root[data-face="cmu"] body { font-family: "TeX Greek", "CMU Serif", serif; font-size: 18px; }
+  /* (a book's prose is set at the size where its figures stand as tall as a formula's: KaTeX
+     sets formulas at 1.21em of the text, 18px × 1.21 = 21.78px, whose figures are 0.666em tall;
+     CMU Serif's are 0.666em too, so its prose is the formulas' size and they are set at 1em;
+     STIX Two Text's are 0.644em, so its prose is 22.5px and its formulas 0.644/0.666 = 0.967em
+     of it. Formulas keep the size they had, the prose takes theirs: 2 and $2$ look alike) */
+  :root[data-face="stix"] body { font-family: "STIX Two Text", serif; font-size: 22.5px; }
+  :root[data-face="cmu"] body { font-family: "TeX Greek", "CMU Serif", serif; font-size: 21.78px; }
+  :root[data-face="stix"] .katex { font-size: 0.967em; }
+  :root[data-face="cmu"] .katex { font-size: 1em; }
   pre { padding: 1rem; overflow-x: auto; background: #8881; border-radius: 6px; }
   code { background: #8881; padding: 0.1em 0.3em; border-radius: 4px; }
   pre code, pre code.hljs { background: none; padding: 0; }
