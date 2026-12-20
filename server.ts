@@ -273,7 +273,8 @@ const CSS = `
   .edit-dialog { width: min(42rem, calc(100vw - 2rem)); box-sizing: border-box; padding: 1rem;
                  border: 1px solid #8885; border-radius: 8px; background: Canvas; color: CanvasText; }
   .edit-dialog::backdrop { background: #0006; }
-  .edit-dialog h2 { margin: 0 0 0.6rem; font-size: 1.1rem; }
+  /* (the dialog's own title, not a heading in what it shows) */
+  .edit-dialog > form > h2 { margin: 0 0 0.6rem; font-size: 1.1rem; }
   .edit-dialog textarea, .edit-dialog input[type="text"] {
                  display: block; width: 100%; box-sizing: border-box; font: inherit;
                  padding: 0.3rem 0.5rem; margin: 0.3rem 0 0.6rem; }
@@ -366,7 +367,7 @@ const CSS = `
                            grid-template: "head" auto "title" auto "body" minmax(5rem, 2fr)
                                           "shown" minmax(5rem, 3fr) "marker" auto "error" auto
                                           "actions" auto / minmax(0, 1fr); }
-  .edit-dialog.full h2 { grid-area: head; }
+  .edit-dialog.full > form > h2 { grid-area: head; }
   .edit-dialog.full .edit-title { grid-area: title; }
   .edit-dialog.full .edit-code { grid-area: body; }
   .edit-dialog.full .edit-code textarea { height: 100%; resize: none; }
