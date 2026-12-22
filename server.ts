@@ -3985,7 +3985,9 @@ async function makeNew(dir: string, kind: unknown, name: unknown): Promise<strin
     console.log(`Made ${full}`);
     return dirUrl(full);
   }
-  const taken = async (full: string) => newNotes.has(full) || !!(await kindOf(full));
+  // (only what is on disk: a new note left unsaved, as by Cancel, is nothing, and its name is
+  // free to be given again)
+  const taken = async (full: string) => !!(await kindOf(full));
   let full: string;
   if (given) {
     if (!MD_FILE.test(given)) given += ".md";
