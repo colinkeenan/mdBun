@@ -23,7 +23,7 @@ A note is a plain `.md` file in a folder of yours, and mdBun writes nothing into
 
 ## Reading textbooks
 
-[pdf2md](https://github.com/colinkeenan/pdf2md) converts a PDF textbook into a folder of Markdown: a file per chapter, formulas as LaTeX, and the contents, index and footnotes as links. Run `md` on that folder, or enter `md` as the Reader in pdf2md's window and press "Open Book". To try it without a PDF of your own, clone pdf2md and run `md pdf2md/samples/mit-quantum-theory-1`: a converted course of MIT OpenCourseWare is in its `samples` folder.
+[pdf2md](https://github.com/colinkeenan/pdf2md) converts a PDF textbook into a folder of Markdown: a file per chapter, formulas as LaTeX, and the contents, index and footnotes as links. Run `md` on that folder, or enter `md` as the Reader in pdf2md's window and press "Open Book". To try it without a PDF of your own, clone pdf2md and run `md pdf2md/samples/mit-quantum-theory-1`: two converted courses of MIT OpenCourseWare are in its `samples` folder.
 
 **On a computer**, in a browser window half the screen wide:
 
