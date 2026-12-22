@@ -1,25 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The test app: does mdBun's server run in Bun carried in an app, with no Termux?
+<!-- mdBun for Android: mdBun's server, in Bun carried by the app (see ServerService), shown in
+     the app's own browser view (MainActivity).
      extractNativeLibs: Bun and its libraries are unpacked from the APK, where they may be run. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.colinkeenan.mdbun.test">
+    package="io.github.colinkeenan.mdbun">
 
     <!-- (needed for any socket, also one to the phone itself) -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Bun reads and writes files by their paths, which only "all files access" allows. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- The server keeps running while the app is out of sight, with a notification. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
-        android:label="mdBun test"
+        android:label="mdBun"
         android:icon="@drawable/icon"
+        android:theme="@android:style/Theme.DeviceDefault.DayNight"
         android:extractNativeLibs="true"
         android:networkSecurityConfig="@xml/network_security_config">
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Open with: a Markdown file from a file manager. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.EDIT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="text/markdown" />
+                <data android:mimeType="text/x-markdown" />
+            </intent-filter>
         </activity>
+
+        <service
+            android:name=".ServerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="A web server on the phone itself, which shows the phone's Markdown files to its browser" />
+        </service>
     </application>
 </manifest>

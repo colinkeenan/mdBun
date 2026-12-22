@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, watch } from "node:fs";
-import { cp, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 // GitHub's emoji shortcodes (":tada:" -> 🎉), generated from the gemoji database.
@@ -4046,7 +4046,42 @@ async function emptyFolder(dir: string): Promise<boolean> {
   return !roots.has(dir) && (await readdir(dir).catch(() => ["?"])).length === 0;
 }
 
+/**
+ * In mdBun's Android app (MDBUN_TRASH=app), a file goes to Android's own trash, which file
+ * managers show: only the app can put it there, so the server asks it, in a line of its output
+ * ("@mdbun:trash 7 \"/storage/…/note.md\""), and the app answers in a line of its input
+ * ("@mdbun:trashed 7 ok", or what went wrong). Android's trash takes no folders: an empty one
+ * is simply removed there.
+ */
+const APP_TRASH = process.env.MDBUN_TRASH === "app";
+const appAnswers = new Map<number, (answer: string) => void>();
+let appAsked = 0;
+if (APP_TRASH) {
+  (async () => {
+    for await (const line of console) {
+      const m = /^@mdbun:trashed (\d+) (.*)$/.exec(line);
+      if (m) appAnswers.get(Number(m[1]))?.(m[2]);
+    }
+  })();
+}
+
+async function appTrash(full: string): Promise<void> {
+  const id = ++appAsked;
+  const answer = await new Promise<string>((done) => {
+    appAnswers.set(id, done);
+    setTimeout(() => done("the app didn't answer"), 60_000);
+    console.log(`@mdbun:trash ${id} ${JSON.stringify(full)}`);
+  });
+  appAnswers.delete(id);
+  if (answer !== "ok") throw new Error(answer);
+}
+
 async function toTrash(full: string): Promise<void> {
+  if (APP_TRASH) {
+    if ((await kindOf(full)) === "dir") await rmdir(full);
+    else await appTrash(full);
+    return;
+  }
   const trash = join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "Trash");
   await mkdir(join(trash, "files"), { recursive: true });
   await mkdir(join(trash, "info"), { recursive: true });

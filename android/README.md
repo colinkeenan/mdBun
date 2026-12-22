@@ -1,10 +1,18 @@
-# mdBun test app for Android
+# mdBun for Android
 
-A test, not the app yet: does mdBun's server run in Bun carried inside an Android app, with no Termux?
+mdBun as an Android app, with no Termux. It is the same server: the app carries Bun and runs `server.ts` on the phone, and shows its pages in a browser view of its own.
 
-The app carries Bun's build for 64-bit ARM Linux with musl, and from Alpine Linux the musl loader and the libraries Bun needs. Android only lets an app run programs that come in its APK as native libraries, so they are packed as `lib*.so`. When the app starts, it runs `bun --version` and then mdBun's server on a note of its own, on port 3123 (not 3000, so mdBun in Termux can keep running). The top of the screen shows each step and what Bun prints. The bottom shows the server's page once it answers.
+It is for 64-bit ARM phones (arm64-v8a) running Android 10 or later. The APK is about 52 MB, and about 140 MB once installed, most of it Bun.
 
-It is for 64-bit ARM phones (arm64-v8a) running Android 10 or later.
+## Use
+
+* **The first time**, mdBun asks for Android's **All files access**. Bun reads and writes files by their paths on the phone, and only that permission allows it. Nothing leaves the phone: the server answers only the phone itself. It also asks to show a notification.
+* **It starts on your Documents folder**, or on the last folder you opened. Everything works as in a browser: 📂, search, ＋ New, ✏️ editing, 🗑 Delete. Back goes back a page.
+* **Open folder…** in the menu (⋮) picks another folder with Android's folder picker, and mdBun starts on it from then on.
+* **Open with**: a file manager offers mdBun for a `.md` file. mdBun needs to know where the file is on the phone; most file managers say so. If one doesn't, mdBun tells you, and you can open the file from 📂.
+* **🗑 Delete** puts a file in Android's own trash, which file managers such as Files by Google show under **Trash**, where it can be put back for 30 days. An empty folder is simply removed: Android's trash takes only files.
+* **The server keeps running** when you leave the app, so pages come back at once. Its notification says so, and its **Stop** button, or **Stop mdBun** in the menu, ends it. **Server log** in the menu shows what the server printed.
+* Links to other sites open in your browser. **Open in browser** in the menu opens the page you are on in your browser too: the server is at `http://localhost:3123` while it runs. (Port 3000 is left to mdBun in Termux, which can run beside the app.)
 
 ## Build
 
@@ -15,13 +23,12 @@ bash android/fetch.sh     # Bun (this machine's version) and Alpine's libraries,
 JAVA_HOME=~/Android/jdk ANDROID_HOME=~/Android/Sdk bash android/build.sh
 ```
 
-The result is `android/build/mdbun-test.apk` (about 52 MB; about 140 MB once installed). `build.sh` makes a signing key in `android/.cache` the first time and reuses it, so a new build installs over the last one.
+The result is `android/build/mdbun.apk`. `build.sh` makes a signing key in `android/.cache` the first time and reuses it, so a new build installs over the last one.
 
-## Try it
+Install it with `adb install -r android/build/mdbun.apk`, or copy it to the phone and open it there (Android asks you to allow installing apps from wherever you opened it).
 
-Copy the APK to the phone and open it. Android asks you to allow installing apps from wherever you opened it. Then start **mdBun test**.
+## How it works
 
-* If the page appears at the bottom, Bun runs inside an app.
-* If not, the lines at the top say how far it got: whether Android let the app run Bun at all, what Bun printed, and how the server ended.
-
-Each start copies mdBun's files out of the APK again. The note in the app's own folder is kept.
+* **Bun on Android.** Bun's builds are for Linux. The app carries the build for musl, and from Alpine Linux the musl loader with the two libraries Bun needs (`fetch.sh`). Android only lets an app run programs that came in its APK as native libraries, so they are packed as `lib*.so`. The loader is run as the program, with Bun as what it loads, and finds the libraries through links under the names Bun asks for (`ServerService.java`).
+* **The server** runs under a foreground service, which keeps Android from stopping it while the app is out of sight. mdBun's files are copied out of the APK when the app is new or updated.
+* **The trash.** Only the app can put a file in Android's trash, so the server asks it: a line of the server's output asks, a line of its input answers (`MDBUN_TRASH=app`, see `appTrash` in `server.ts`). The app marks the file trashed in Android's index of shared files (MediaStore).

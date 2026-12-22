@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Markdown mark (M and a down arrow), for the notification: one colour, on nothing. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="208"
+    android:viewportHeight="208">
+    <group android:translateY="40">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M30,98V30h20l20,25 20,-25h20v68H90V59L70,84 50,59v39zM155,98l-30,-33h20V30h20v35h20z" />
+    </group>
+</vector>

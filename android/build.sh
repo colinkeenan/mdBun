@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds build/mdbun-test.apk, the test app, without Gradle: with the Android SDK's own tools
+# Builds build/mdbun.apk, mdBun for Android, without Gradle: with the Android SDK's own tools
 # and a JDK. Needs, in $ANDROID_HOME (default ~/Android/Sdk), "platforms;android-35" and
 # "build-tools;35.0.0", and javac and keytool (JDK 17 or later) on the PATH or in $JAVA_HOME.
 # Run fetch.sh first, for Bun and its libraries.
@@ -18,19 +18,20 @@ done
 
 out=build
 rm -rf "$out"
-mkdir -p "$out/res/drawable" "$out/res/xml" "$out/assets/mdbun" "$out/classes" "$out/dex"
+mkdir -p "$out/res/drawable" "$out/res/xml" "$out/assets/mdbun" "$out/classes" "$out/dex" "$out/gen"
 
 # Resources, and mdBun's files as the server reads them (see FONTS_DIR, ICON_FILE).
 cp res/xml/network_security_config.xml "$out/res/xml/"
+cp res/drawable/*.xml "$out/res/drawable/"
 cp ../icon.png "$out/res/drawable/icon.png"
 cp ../server.ts ../emojis.json ../favicon.svg "$out/assets/mdbun/"
 cp -r ../fonts "$out/assets/mdbun/"
 
 "$BT/aapt2" compile --dir "$out/res" -o "$out/res.zip"
-"$BT/aapt2" link -o "$out/base.apk" -I "$JAR" --manifest AndroidManifest.xml -A "$out/assets" \
+"$BT/aapt2" link -o "$out/base.apk" -I "$JAR" --manifest AndroidManifest.xml -A "$out/assets" --java "$out/gen" \
   --min-sdk-version 29 --target-sdk-version "$API" --version-code 1 --version-name 0.1 "$out/res.zip"
 
-javac --release 17 -encoding UTF-8 -classpath "$JAR" -d "$out/classes" $(find src -name '*.java')
+javac --release 17 -encoding UTF-8 -Xlint:-deprecation -classpath "$JAR" -d "$out/classes" $(find src "$out/gen" -name '*.java')
 "$BT/d8" --release --min-api 29 --lib "$JAR" --output "$out/dex" $(find "$out/classes" -name '*.class')
 
 # The code, and Bun with its libraries as native code for 64-bit ARM.
@@ -48,5 +49,5 @@ EOF
 ks=.cache/test.keystore
 [ -f "$ks" ] || keytool -genkeypair -keystore "$ks" -storepass android -keypass android \
   -alias test -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=mdBun test" >/dev/null
-"$BT/apksigner" sign --ks "$ks" --ks-pass pass:android --out "$out/mdbun-test.apk" "$out/aligned.apk"
-ls -l "$out/mdbun-test.apk"
+"$BT/apksigner" sign --ks "$ks" --ks-pass pass:android --out "$out/mdbun.apk" "$out/aligned.apk"
+ls -l "$out/mdbun.apk"
