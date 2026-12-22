@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, watch } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { mkdir, readdir, stat } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 // GitHub's emoji shortcodes (":tada:" -> 🎉), generated from the gemoji database.
@@ -414,6 +414,13 @@ const CSS = `
   .browse-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.6rem 1rem;
                  border-bottom: 1px solid #8883; }
   .browse-where { flex: 1; margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+  /* New: a note or a folder (see askNew) */
+  .browse-new, .new-here, .new-buttons button { font: inherit; padding: 0.3rem 0.8rem; cursor: pointer; }
+  .new-dialog { width: min(26rem, calc(100vw - 2rem)); }
+  .new-name { display: flex; align-items: center; gap: 0.5rem; padding: 0.8rem 1rem 0; }
+  .new-name input { flex: 1; min-width: 0; font: inherit; padding: 0.3rem 0.5rem; }
+  .new-hint.bad { color: var(--a-caution); }
+  .new-buttons { display: flex; gap: 0.5rem; justify-content: flex-end; padding: 0.8rem 1rem 1rem; }
   .browse-close { border: none; background: none; color: inherit; font-size: 1.1rem;
                   cursor: pointer; padding: 0.2rem 0.4rem; }
   .browse-search { display: flex; gap: 0.5rem; padding: 0.6rem 1rem 0; }
@@ -1664,7 +1671,59 @@ const BROWSE_HEAD = String.raw`
         search();
       }
 
+      // New (see makeNew): asks for a name, then makes a note or a folder in the folder dir (a
+      // URL ending in "/"). A note opens in the tab, empty, in Write; a new folder is given to
+      // made(href), or opened in the tab.
+      function askNew(dir, name, made) {
+        const d = document.createElement("dialog");
+        d.className = "browse new-dialog";
+        d.setAttribute("aria-label", "New note or folder");
+        d.innerHTML =
+          '<form class="new-form" method="dialog">' +
+          '<div class="browse-head"><h2 class="browse-where"></h2><button class="browse-close" type="button" aria-label="Close">✕</button></div>' +
+          '<label class="new-name">Name <input name="name" autocomplete="off" autocapitalize="none" spellcheck="false"></label>' +
+          '<p class="browse-status new-hint">A note with no name is named by the time.</p>' +
+          '<div class="new-buttons"><button type="submit" value="note">📝 Note</button><button type="submit" value="folder">📁 Folder</button></div>' +
+          "</form>";
+        d.querySelector(".browse-where").textContent = "New in 📁 " + name;
+        document.body.append(d);
+        const form = d.querySelector("form");
+        const hint = d.querySelector(".new-hint");
+        const buttons = d.querySelectorAll(".new-buttons button");
+        d.addEventListener("close", () => d.remove());
+        d.querySelector(".browse-close").addEventListener("click", () => d.close());
+        d.addEventListener("click", (e) => { if (e.target === d) d.close(); });
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const kind = (e.submitter && e.submitter.value) || "note";
+          buttons.forEach((b) => (b.disabled = true));
+          hint.classList.remove("bad");
+          hint.textContent = "Making it…";
+          try {
+            const res = await fetch("/__new", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ dir, kind, name: form.elements.name.value }),
+            });
+            const got = await res.json().catch(() => ({}));
+            if (!res.ok || !got.href) throw new Error(got.error || "It couldn't be made.");
+            if (kind === "folder" && made) { d.close(); made(got.href); }
+            else location.href = got.href;
+          } catch (err) {
+            hint.classList.add("bad");
+            hint.textContent = err.message;
+            buttons.forEach((b) => (b.disabled = false));
+          }
+        });
+        d.showModal();
+        form.elements.name.focus();
+      }
+
       document.addEventListener("DOMContentLoaded", () => {
+        // On a folder's page: its New button.
+        const newHere = document.querySelector(".new-here");
+        if (newHere) newHere.addEventListener("click", () => askNew(newHere.dataset.dir, newHere.dataset.name));
+
         const button = document.querySelector(".browse-toggle");
         const dialog = document.querySelector("dialog.browse");
         if (!button || !dialog) return;
@@ -1755,6 +1814,9 @@ const BROWSE_HEAD = String.raw`
           dialog.showModal();
         });
         dialog.querySelector(".browse-close").addEventListener("click", () => dialog.close());
+        dialog.querySelector(".browse-new").addEventListener("click", () => {
+          if (folder) askNew(folder.dir, folder.name, (href) => { input.value = ""; show(href); });
+        });
         // A click on the dimmed page around the dialog closes it.
         dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
       });
@@ -1763,7 +1825,7 @@ const BROWSE_HEAD = String.raw`
 
 const browseDialog = (dir: string) => `<button class="browse-toggle" type="button" data-dir="${escapeHtml(dir)}" aria-label="Browse and search Markdown files" title="Browse and search Markdown files"></button>
 <dialog class="browse" aria-label="Browse Markdown files">
-  <div class="browse-head"><h2 class="browse-where">📁</h2><button class="browse-close" type="button" aria-label="Close">✕</button></div>
+  <div class="browse-head"><h2 class="browse-where">📁</h2><button class="browse-new" type="button" title="A new note or folder here">＋ New</button><button class="browse-close" type="button" aria-label="Close">✕</button></div>
   <form class="browse-search" role="search"><input type="search" name="q" placeholder="Search this folder and below" aria-label="Search"><button type="submit">Search</button></form>
   <p class="browse-status"></p>
   <ul class="listing"></ul>
@@ -3871,10 +3933,58 @@ async function listDir(dir: string) {
     if (kind === "dir") subfolders.push(e.name);
     else if (kind === "file" && MD_FILE.test(e.name)) files.push(e.name);
   }
-  const keep = await Promise.all(subfolders.map((n) => hasMarkdown(join(dir, n))));
+  // (a folder made with New is listed while it is still empty, to put notes in)
+  const keep = await Promise.all(subfolders.map((n) => madeFolders.has(join(dir, n)) || hasMarkdown(join(dir, n))));
   folders.push(...subfolders.filter((_, i) => keep[i]));
   const titles = await Promise.all(files.map((n) => headingOf(join(dir, n))));
   return { folders, files, titles };
+}
+
+/**
+ * New, from a folder's listing (see NEW_HEAD): a note or a folder in it. A note is a new note
+ * like one named to `md` (see newNote): the file is made when it is first saved. With no name
+ * it is called by the time, as note-2026-12-21-1430.md. A folder is made at once, and is
+ * listed while it is empty (madeFolders). Answers with the URL to go to.
+ */
+const madeFolders = new Set<string>();
+
+async function makeNew(dir: string, kind: unknown, name: unknown): Promise<string> {
+  if (kind !== "note" && kind !== "folder") throw new EditError("Make a note or a folder.");
+  let given = typeof name === "string" ? name.trim() : "";
+  if (!given && kind === "folder") throw new EditError("Give the folder a name.");
+  if (/[\/\0]/.test(given) || given.startsWith(".")) {
+    throw new EditError('A name can\'t hold "/" or begin with ".".');
+  }
+  if (kind === "folder") {
+    const full = join(dir, given);
+    if (Buffer.byteLength(given) > 255) throw new EditError("That name is too long.");
+    if (await kindOf(full)) throw new EditError(`There is already something called ${given} here.`);
+    try {
+      await mkdir(full);
+    } catch (err) {
+      throw new EditError(`The folder couldn't be made: ${(err as Error).message}`);
+    }
+    madeFolders.add(full);
+    announce(full);
+    console.log(`Made ${full}`);
+    return dirUrl(full);
+  }
+  const taken = async (full: string) => newNotes.has(full) || !!(await kindOf(full));
+  let full: string;
+  if (given) {
+    if (!MD_FILE.test(given)) given += ".md";
+    if (Buffer.byteLength(given) > 255) throw new EditError("That name is too long.");
+    full = join(dir, given);
+    if (await taken(full)) throw new EditError(`There is already a file called ${given} here.`);
+  } else {
+    const t = new Date();
+    const two = (n: number) => String(n).padStart(2, "0");
+    const stem = `note-${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())}-${two(t.getHours())}${two(t.getMinutes())}`;
+    full = join(dir, stem + ".md");
+    for (let n = 2; await taken(full); n++) full = join(dir, `${stem}-${n}.md`);
+  }
+  newNotes.add(full);
+  return urlPath(full);
 }
 
 /** The folder above, if it can be served too. */
@@ -3902,7 +4012,9 @@ async function renderDir(dir: string) {
   const name = basename(dir) || dir;
   return page(
     name,
-    `<h1>📁 ${escapeHtml(name)}</h1>\n<ul class="listing">\n${items.join("\n")}\n</ul>`,
+    `<h1>📁 ${escapeHtml(name)}</h1>\n` +
+      `<p><button class="new-here" type="button" data-dir="${escapeHtml(dirUrl(dir))}" data-name="${escapeHtml(name)}" title="A new note or folder here">＋ New</button></p>\n` +
+      `<ul class="listing">\n${items.join("\n")}\n</ul>`,
     { live: LIVE_RELOAD ? dir : undefined, dir: true, browse: dirUrl(dir), book: (await bookOf(dir)).title },
   );
 }
@@ -5595,6 +5707,29 @@ const server = Bun.serve({
         if (edit.op === "editor") return Response.json(await openEditor(file, await textOf(file), edit));
         await saveEdit(file, edit);
         return Response.json({ ok: true });
+      } catch (err) {
+        if (err instanceof EditError) return Response.json({ error: err.message }, { status: 409 });
+        throw err;
+      }
+    }
+
+    // New: a note or a folder, in a folder that is served (see makeNew). Our own pages only,
+    // as with /__edit.
+    if (pathname === "/__new") {
+      if (
+        req.method !== "POST" ||
+        req.headers.get("origin") !== url.origin ||
+        !req.headers.get("content-type")?.startsWith("application/json")
+      ) {
+        return Response.json({ error: "Forbidden" }, { status: 403 });
+      }
+      const ask = await req.json().catch(() => null);
+      const dir = typeof ask?.dir === "string" ? safePath(ask.dir) : null;
+      if (!dir || (await kindOf(dir)) !== "dir") {
+        return Response.json({ error: "Nothing can be made in this folder." }, { status: 404 });
+      }
+      try {
+        return Response.json({ href: await makeNew(dir, ask.kind, ask.name) });
       } catch (err) {
         if (err instanceof EditError) return Response.json({ error: err.message }, { status: 409 });
         throw err;

@@ -135,6 +135,8 @@ A folder's page lists its `.md` files in natural order (`chapter2.md` before `ch
 
 The 📂 button on any page opens the same listing in a dialog. Pick a file to show it in the tab; middle-click or Ctrl-click opens it in a new tab.
 
+**＋ New**, on a folder's page and in the 📂 dialog, makes a note or a folder there: give it a name and press **Note** or **Folder**. A note opens empty in **Write**, and its file is made when you first save it (see [New note](#notes-of-your-own)); with no name it is called by the time, as `note-2026-12-21-1430.md`. A folder is made at once and opened, and is listed while it is still empty until the server restarts.
+
 Type in the dialog's search field and press **Search** to look through every `.md` file in the folder shown and below it. Search ignores case, looks at the text a page shows and not at markup or link addresses, and finds phrases that break across lines. The results list each matching file with its number of matches.
 
 Clicking a result opens the file with a find bar at the bottom. Every match is highlighted. **Enter** or ▼ goes to the next match, **Shift+Enter** or ▲ to the previous one, and **Esc** closes the bar. You can change the words in the bar to find something else on the page.
@@ -195,7 +197,7 @@ Only pages served by mdBun can ask for changes, and only to `.md` files in folde
 
 A Markdown file that pdf2md did not write has no original to match or improve, so its editing bar is plain: what you write goes into the file as you typed it, with no tags, no comments, no name, nothing about an original.
 
-* **New note**: `md idea.md` for a file that is not there yet shows an empty page that opens in **Write**. The file is made when you first save; Cancel leaves no file behind. Any empty `.md` file opens in Write too, and counts as a note of your own even in a book's folder.
+* **New note**: **＋ New** in a folder's listing, or `md idea.md` for a file that is not there yet, shows an empty page that opens in **Write**. The file is made when you first save; Cancel leaves no file behind. Any empty `.md` file opens in Write too, and counts as a note of your own even in a book's folder.
 * **Write**: the whole file, on the whole window, with what you write shown beside it as it will look.
 * **Edit text**: select words and press it to edit the Markdown of the paragraphs they are in. Leave the box empty to delete those paragraphs.
 * **Click an equation** to edit its TeX.
