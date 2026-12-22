@@ -2128,6 +2128,7 @@ const EDIT_HEAD = String.raw`
         // or throws what is wrong. Ctrl+Enter saves, Esc cancels.
         function ask(title, fields, extra, save) {
           dialog.className = "edit-dialog";
+          delete dialog.dataset.saved;
           dialog.innerHTML =
             '<form><h2>' + title + '</h2>' + fields + '<p class="edit-error" role="alert"></p>' +
             '<div class="edit-actions">' + extra + '<span class="edit-gap"></span>' +
@@ -2149,6 +2150,7 @@ const EDIT_HEAD = String.raw`
             button.disabled = true;
             try {
               await send(payload);
+              dialog.dataset.saved = "";
               dialog.close();
               say("Saved.");
               // (shown at once, and where it is: see liveHead)
@@ -2887,6 +2889,14 @@ const EDIT_HEAD = String.raw`
           root.setAttribute("data-edit", "");
           try { sessionStorage.setItem(KEY, "1"); } catch {}
           openPlain(true);
+          // A new note whose file isn't made yet: closed with nothing saved, it is left for
+          // its folder's listing, which takes its place in the tab's history (nothing was made).
+          if (bar.hasAttribute("data-new")) {
+            dialog.addEventListener("close", function left() {
+              dialog.removeEventListener("close", left);
+              if (!("saved" in dialog.dataset)) location.replace("./");
+            });
+          }
         }
       });
     })();
@@ -2897,11 +2907,11 @@ const EDIT_HEAD = String.raw`
  * plain: the file is a note of your own (see plainNote), whose bar writes Markdown and nothing
  * else; empty: it has nothing in it yet, and the page opens it in the editor.
  */
-const editTools = (opts: { checklist: boolean; plain?: boolean; empty?: boolean }) =>
-  opts.plain ? plainTools(!!opts.empty) : bookTools(opts.checklist);
+const editTools = (opts: { checklist: boolean; plain?: boolean; empty?: boolean; fresh?: boolean }) =>
+  opts.plain ? plainTools(!!opts.empty, !!opts.fresh) : bookTools(opts.checklist);
 
-const plainTools = (empty: boolean) => `<button class="edit-toggle" type="button" aria-label="Edit" title="Edit"></button>
-<div class="edit-bar" role="toolbar" aria-label="Editing" data-plain${empty ? " data-empty" : ""}>
+const plainTools = (empty: boolean, fresh: boolean) => `<button class="edit-toggle" type="button" aria-label="Edit" title="Edit"></button>
+<div class="edit-bar" role="toolbar" aria-label="Editing" data-plain${empty ? " data-empty" : ""}${fresh ? " data-new" : ""}>
   <button type="button" data-do="whole" title="Write the whole file, with what you write shown as it will look">Write</button>
   <button type="button" data-do="plain" title="Edit the Markdown of the paragraphs you selected words in">Edit text</button>
   <button type="button" data-do="source" aria-label="See the Markdown of the selection" title="See the Markdown of the selection: how what you selected is written in the file">🔬</button>
@@ -3135,7 +3145,7 @@ function page(
     /** Remember where the page was being read, and show the ↩️ button (see PLACE_HEAD). */
     place?: boolean;
     /** Show the edit button; checklist: the folder has a check-equations.md to link to. */
-    edit?: { checklist: boolean; plain?: boolean; empty?: boolean };
+    edit?: { checklist: boolean; plain?: boolean; empty?: boolean; fresh?: boolean };
     /** The book the page is of: its tab gets the book's icon in place of mdBun's. */
     book?: string;
     /** The type the page's prose is set in (a value of FACES); the system's if none. */
@@ -3711,7 +3721,13 @@ async function renderFile(path: string) {
     live: LIVE_RELOAD ? path : undefined,
     browse: dirUrl(dirname(path)),
     place: true,
-    edit: { checklist, plain: await plainNote(path, source), empty: !source.trim() },
+    edit: {
+      checklist,
+      plain: await plainNote(path, source),
+      empty: !source.trim(),
+      // (a new note not saved yet: see newNote)
+      fresh: newNotes.has(path) && !(await Bun.file(path).exists()),
+    },
   });
 }
 
