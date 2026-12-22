@@ -1,6 +1,6 @@
 # mdBun
 
-mdBun shows Markdown files in your browser. Run `md book/` or `md notes.md` and the file opens as a web page on `localhost:3000`, with math typeset, links between files working, and a tab per file. It runs on Linux and in Termux on Android, on [Bun](https://bun.sh) with no other dependencies.
+mdBun shows Markdown files in your browser. Run `md book/` or `md notes.md` and the file opens as a web page on `localhost:3000`, with math typeset, links between files working, and a tab per file. It runs on Linux, on [Bun](https://bun.sh) with no other dependencies, and on Android as an app of its own or in Termux.
 
 It was written to read textbooks converted by [pdf2md](https://github.com/colinkeenan/pdf2md), but it works with any folder of Markdown.
 
@@ -13,6 +13,7 @@ It was written to read textbooks converted by [pdf2md](https://github.com/colink
 * **Remembers your place** in every file.
 * **Edits the file from the page**: correct an equation, fix a word, add a note. Every change says whose it is and can be undone.
 * **Reloads a page** when its file changes.
+* **Runs on Android as an app**, which carries Bun itself: no Termux, and your folders open at once in the app's own window. [Install it](#android-app) from the releases page.
 
 ## Reading books from pdf2md
 
@@ -57,7 +58,13 @@ mdBun's icon is a bun fresh from the oven, carrying the Markdown mark. For anoth
 
 ### Android app
 
-mdBun also comes as an Android app, which carries Bun itself and needs no Termux: see [android/README.md](android/README.md) for what it does and how to build it.
+mdBun for Android carries Bun itself and needs no Termux. It is for 64-bit phones (nearly all phones from the last several years) with Android 10 or later.
+
+1. On the phone, download `mdbun.apk` from the [latest release](https://github.com/colinkeenan/mdBun/releases/latest).
+2. Open it. Android asks you to allow installing apps from your browser (or the app you opened it from); allow it, and go back to install. Google Play Protect may say it doesn't know the app: choose to install anyway.
+3. Open **mdBun**. It asks for **All files access**, which it needs to read and write your Markdown files, and to show a notification while its server runs. It starts on your Documents folder.
+
+A new version installs over the old one in the same way. [android/README.md](android/README.md) says what the app does differently from `md` (its menu, Open with, the trash) and how to build it yourself.
 
 ### Termux on Android
 

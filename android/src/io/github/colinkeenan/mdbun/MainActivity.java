@@ -50,7 +50,7 @@ import java.nio.charset.StandardCharsets;
  */
 public class MainActivity extends Activity {
     private static final int PICK_FOLDER = 1;
-    private static final int MENU_FOLDER = 1, MENU_BROWSER = 2, MENU_LOG = 3, MENU_STOP = 4;
+    private static final int MENU_FOLDER = 1, MENU_BROWSER = 2, MENU_LOG = 3, MENU_STOP = 4, MENU_LICENCES = 5;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private WebView web;
@@ -242,6 +242,7 @@ public class MainActivity extends Activity {
         menu.add(0, MENU_BROWSER, 0, "Open in browser");
         menu.add(0, MENU_LOG, 0, "Server log");
         menu.add(0, MENU_STOP, 0, "Stop mdBun");
+        menu.add(0, MENU_LICENCES, 0, "Licences");
         return true;
     }
 
@@ -255,17 +256,10 @@ public class MainActivity extends Activity {
                 if (web.getUrl() != null) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(web.getUrl())));
                 return true;
             case MENU_LOG:
-                TextView text = new TextView(this);
-                text.setTypeface(Typeface.MONOSPACE);
-                text.setTextSize(11);
-                text.setTextIsSelectable(true);
-                int pad = (int) (16 * getResources().getDisplayMetrics().density);
-                text.setPadding(pad, pad, pad, pad);
-                text.setText(ServerService.logText());
-                ScrollView scroll = new ScrollView(this);
-                scroll.addView(text);
-                new AlertDialog.Builder(this).setTitle("Server log").setView(scroll)
-                    .setPositiveButton("Close", null).show();
+                showText("Server log", ServerService.logText());
+                return true;
+            case MENU_LICENCES:
+                showText("mdBun " + version() + ": licences", licences());
                 return true;
             case MENU_STOP:
                 startService(new Intent(this, ServerService.class).setAction(ServerService.ACTION_STOP));
@@ -291,6 +285,45 @@ public class MainActivity extends Activity {
         }
         getSharedPreferences("mdbun", MODE_PRIVATE).edit().putString("folder", path).apply();
         if (ready) open(path);
+    }
+
+    private void showText(String title, String body) {
+        TextView text = new TextView(this);
+        text.setTypeface(Typeface.MONOSPACE);
+        text.setTextSize(11);
+        text.setTextIsSelectable(true);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        text.setPadding(pad, pad, pad, pad);
+        text.setText(body);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(text);
+        new AlertDialog.Builder(this).setTitle(title).setView(scroll).setPositiveButton("Close", null).show();
+    }
+
+    private String version() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** What the app carries of others' and under which licences (see fetch.sh): the notice, then each text. */
+    private String licences() {
+        StringBuilder all = new StringBuilder();
+        try {
+            String[] names = getAssets().list("licenses");
+            java.util.Arrays.sort(names, (a, b) -> a.equals("NOTICE.txt") ? -1 : b.equals("NOTICE.txt") ? 1 : a.compareTo(b));
+            for (String name : names) {
+                if (all.length() > 0) all.append("\n\n━━━━ ").append(name).append(" ━━━━\n\n");
+                try (InputStream in = getAssets().open("licenses/" + name)) {
+                    all.append(read(in).trim());
+                }
+            }
+        } catch (IOException e) {
+            all.append("The licences couldn't be read: ").append(e.getMessage());
+        }
+        return all.toString();
     }
 
     /** Where on the phone a file given by another app is, if that can be told. */

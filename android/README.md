@@ -12,6 +12,7 @@ It is for 64-bit ARM phones (arm64-v8a) running Android 10 or later. The APK is 
 * **Open with**: a file manager offers mdBun for a `.md` file. mdBun needs to know where the file is on the phone; most file managers say so. If one doesn't, mdBun tells you, and you can open the file from 📂.
 * **🗑 Delete** puts a file in Android's own trash, which file managers such as Files by Google show under **Trash**, where it can be put back for 30 days. An empty folder is simply removed: Android's trash takes only files.
 * **The server keeps running** when you leave the app, so pages come back at once. Its notification says so, and its **Stop** button, or **Stop mdBun** in the menu, ends it. **Server log** in the menu shows what the server printed.
+* **Licences** in the menu shows the app's version, what it carries of others' (Bun, musl, GCC's libstdc++ and libgcc, the type) with each licence, and where the source of each is.
 * Links to other sites open in your browser. **Open in browser** in the menu opens the page you are on in your browser too: the server is at `http://localhost:3123` while it runs. (Port 3000 is left to mdBun in Termux, which can run beside the app.)
 
 ## Build
@@ -26,6 +27,16 @@ JAVA_HOME=~/Android/jdk ANDROID_HOME=~/Android/Sdk bash android/build.sh
 The result is `android/build/mdbun.apk`, signed with mdBun's key from `~/.config/mdBun/android-release.keystore`, whose password is in `android-release.password` beside it (or set `MDBUN_KEYSTORE` and `MDBUN_KEYSTORE_PASSWORD_FILE`). Android installs an update only over an app signed with the same key, so `build.sh` never makes one: the command to make your own is at the place in `build.sh` where it signs. Keep a copy of both files somewhere other than this computer. Without them, a new build can only be installed after uninstalling mdBun, which forgets its settings.
 
 Install it with `adb install -r android/build/mdbun.apk`, or copy it to the phone and open it there (Android asks you to allow installing apps from wherever you opened it).
+
+## Release
+
+Raise `VERSION_NAME` and `VERSION_CODE` at the top of `build.sh` (Android installs an update only if its code is higher), build, and attach the APK to a GitHub release named for it:
+
+```bash
+gh release create android-v0.1.0 android/build/mdbun.apk --title "mdBun for Android 0.1.0"
+```
+
+The README's install steps point to the latest release.
 
 ## How it works
 
