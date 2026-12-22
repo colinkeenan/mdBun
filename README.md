@@ -11,6 +11,8 @@ It runs on Linux, on [Bun](https://bun.sh) with no other dependencies, and on An
 
 Run `md` on a folder, or open the Android app, and the folder's notes are listed in your browser.
 
+![Writing a note: the Markdown on the left, how it will look on the right](screenshots/write.png)
+
 * **＋ New** makes a note or a folder. A new note opens in **Write**: the Markdown you type on one side, how it will look on the other.
 * **✏️** on a note's page lets you change it: **Write** for the whole note, **Edit text** for the paragraphs of what you selected, a click on an equation for its TeX.
 * **Markdown help** and **LaTeX help** show examples of what you can write, each beside how it looks. Click one to put it into your note.
@@ -23,12 +25,21 @@ A note is a plain `.md` file in a folder of yours, and mdBun writes nothing into
 
 [pdf2md](https://github.com/colinkeenan/pdf2md) converts a PDF textbook into a folder of Markdown: a file per chapter, formulas as LaTeX, and the contents, index and footnotes as links. Run `md` on that folder, or enter `md` as the Reader in pdf2md's window and press "Open Book".
 
+<p>
+<img src="screenshots/book.png" width="72%" alt="A page of lecture notes in mdBun on a computer">
+<img src="screenshots/phone.png" width="25%" alt="The same page on a phone">
+</p>
+
 * **It reads like the book.** The text is set in a type like the book's, in lines as wide as the book's, with equation numbers at the right margin. A formula too wide for the window is broken into lines that fit, so a phone need not scroll sideways.
 * **Links show where they lead.** A link from the contents, the index or a footnote scrolls its target to the middle of the window and flashes it, and ↩️ takes you back. A page marker opens that page of the PDF.
 * **You can correct it.** With ✏️ on, click an equation to correct its TeX, or select words to fix them. A change says whose it is and what stood there before, can be undone, and is kept when pdf2md converts the book again.
 * **Changes to the book itself stand out.** A change is either to match the original, where the conversion went wrong, or to improve it, where the book did. Improvements are purple on every page, and show the original when pointed at.
 * **You can add to it**: a collapsible note, or a warning box, after any paragraph.
 * **Equations to check** opens pdf2md's list of the equations it is least sure of.
+
+![Correcting an equation: its TeX in colour, and how it will look](screenshots/equation.png)
+
+The pages shown are from Andrew Turner's lecture notes for [8.321 Quantum Theory I](https://ocw.mit.edu/courses/8-321-quantum-theory-i-fall-2017/) on MIT OpenCourseWare, which are under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 
 ## Install
 
@@ -77,3 +88,5 @@ The first `server.ts` was written in a chat with Claude: a Markdown-to-HTML serv
 Copyright (C) 2026 Colin Keenan
 
 mdBun is free software under the GNU Affero General Public License, version 3 or later. It comes with no warranty. See [LICENSE](LICENSE) for the full text.
+
+Three of the screenshots show MIT OpenCourseWare's notes and are under that course's licence instead: see [screenshots/README.md](screenshots/README.md).
