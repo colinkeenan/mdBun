@@ -1,3 +1,8 @@
 build/
 # the test app's downloads and signing key (android/fetch.sh, android/build.sh)
 android/.cache/
+# what makepkg leaves beside arch/PKGBUILD
+arch/mdbun-git/
+arch/src/
+arch/pkg/
+arch/*.pkg.tar.*

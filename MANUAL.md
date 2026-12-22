@@ -243,6 +243,8 @@ The desktop file also offers mdBun under **Open With** for folders. To keep your
 
 mdBun's icon is a bun fresh from the oven, carrying the Markdown mark. For another, such as your icon theme's `text-markdown`, change the `Icon=` line of the installed desktop file.
 
+**A package for Arch Linux and its relatives.** `makepkg -si` in the `arch` folder builds a package, `mdbun-git`, and installs it with pacman, which also installs what mdBun needs (Bun, `curl`, `psmisc`, `xdg-utils`). The package is made from the newest commit on GitHub, not from your clone: `md` goes to `/usr/bin`, the server and its type to `/usr/share/mdbun`, and this manual to `/usr/share/doc/mdbun-git`, where `md /usr/share/doc/mdbun-git/MANUAL.md` shows it. To update, run `makepkg -si` again and then `md --stop`, so that the next `md` starts the new server. `pacman -R mdbun-git` removes it. Don't have both this and a `md` in `~/.local/bin`: the one earlier on your PATH is the one that runs.
+
 ### Termux on Android
 
 Install [Bun](https://bun.sh) and `curl`, and clone this repository. The commands below are run in the cloned folder.

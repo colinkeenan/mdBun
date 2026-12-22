@@ -61,6 +61,8 @@ install -Dm644 icon.svg ~/.local/share/icons/hicolor/scalable/apps/mdBun.svg
 
 That installs the `md` command, which needs `~/.local/bin` on your PATH, and adds mdBun to your desktop with its icon. To open `.md` files by clicking them, make mdBun their default application in your file manager. Run the commands again if you move the cloned folder. The manual has [more on this](MANUAL.md#linux).
 
+On Arch Linux and its relatives you can install a package instead, which also brings in Bun and the rest: run `makepkg -si` in the `arch` folder.
+
 ### Android
 
 The app carries Bun itself and needs no Termux. It is for 64-bit phones with Android 10 or later.
