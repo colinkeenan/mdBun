@@ -45,9 +45,15 @@ with zipfile.ZipFile(apk, "a", zipfile.ZIP_DEFLATED) as z:
 EOF
 
 "$BT/zipalign" -P 16 -f 4 "$out/base.apk" "$out/aligned.apk"
-# A key of its own, kept with the downloads, so that a new build installs over the last one.
-ks=.cache/test.keystore
-[ -f "$ks" ] || keytool -genkeypair -keystore "$ks" -storepass android -keypass android \
-  -alias test -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=mdBun test" >/dev/null
-"$BT/apksigner" sign --ks "$ks" --ks-pass pass:android --out "$out/mdbun.apk" "$out/aligned.apk"
+# Signed with mdBun's own key: Android installs an update only if it has the same key as the
+# app installed, so it is never made anew here. Kept outside the repository, with its password
+# in a file beside it (or say where: MDBUN_KEYSTORE, MDBUN_KEYSTORE_PASSWORD_FILE). To make one:
+#   keytool -genkeypair -keystore KEYSTORE -storetype PKCS12 -storepass:file PASSWORD_FILE \
+#     -alias mdbun -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=mdBun"
+ks=${MDBUN_KEYSTORE:-$HOME/.config/mdBun/android-release.keystore}
+pass=${MDBUN_KEYSTORE_PASSWORD_FILE:-${ks%.keystore}.password}
+for need in "$ks" "$pass"; do
+  [ -f "$need" ] || { echo "Not found: $need (mdBun's signing key: see build.sh)" >&2; exit 1; }
+done
+"$BT/apksigner" sign --ks "$ks" --ks-pass "file:$pass" --out "$out/mdbun.apk" "$out/aligned.apk"
 ls -l "$out/mdbun.apk"

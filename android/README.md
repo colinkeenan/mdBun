@@ -23,7 +23,7 @@ bash android/fetch.sh     # Bun (this machine's version) and Alpine's libraries,
 JAVA_HOME=~/Android/jdk ANDROID_HOME=~/Android/Sdk bash android/build.sh
 ```
 
-The result is `android/build/mdbun.apk`. `build.sh` makes a signing key in `android/.cache` the first time and reuses it, so a new build installs over the last one.
+The result is `android/build/mdbun.apk`, signed with mdBun's key from `~/.config/mdBun/android-release.keystore`, whose password is in `android-release.password` beside it (or set `MDBUN_KEYSTORE` and `MDBUN_KEYSTORE_PASSWORD_FILE`). Android installs an update only over an app signed with the same key, so `build.sh` never makes one: the command to make your own is at the place in `build.sh` where it signs. Keep a copy of both files somewhere other than this computer. Without them, a new build can only be installed after uninstalling mdBun, which forgets its settings.
 
 Install it with `adb install -r android/build/mdbun.apk`, or copy it to the phone and open it there (Android asks you to allow installing apps from wherever you opened it).
 
