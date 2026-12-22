@@ -1,1 +1,3 @@
 build/
+# the test app's downloads and signing key (android/fetch.sh, android/build.sh)
+android/.cache/

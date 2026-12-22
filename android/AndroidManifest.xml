@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test app: does mdBun's server run in Bun carried in an app, with no Termux?
+     extractNativeLibs: Bun and its libraries are unpacked from the APK, where they may be run. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.colinkeenan.mdbun.test">
+
+    <!-- (needed for any socket, also one to the phone itself) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:label="mdBun test"
+        android:icon="@drawable/icon"
+        android:extractNativeLibs="true"
+        android:networkSecurityConfig="@xml/network_security_config">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
