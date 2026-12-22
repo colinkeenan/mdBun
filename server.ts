@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, watch } from "node:fs";
-import { mkdir, readdir, stat } from "node:fs/promises";
-import { userInfo } from "node:os";
+import { cp, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { homedir, userInfo } from "node:os";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 // GitHub's emoji shortcodes (":tada:" -> 🎉), generated from the gemoji database.
 import emojiMap from "./emojis.json";
@@ -415,7 +415,8 @@ const CSS = `
                  border-bottom: 1px solid #8883; }
   .browse-where { flex: 1; margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
   /* New: a note or a folder (see askNew) */
-  .browse-new, .new-here, .new-buttons button { font: inherit; padding: 0.3rem 0.8rem; cursor: pointer; }
+  .dir-buttons { display: flex; gap: 0.5rem; }
+  .browse-new, .new-here, .delete-here, .new-buttons button { font: inherit; padding: 0.3rem 0.8rem; cursor: pointer; }
   .new-dialog { width: min(26rem, calc(100vw - 2rem)); }
   .new-name { display: flex; align-items: center; gap: 0.5rem; padding: 0.8rem 1rem 0; }
   .new-name input { flex: 1; min-width: 0; font: inherit; padding: 0.3rem 0.5rem; }
@@ -1719,7 +1720,31 @@ const BROWSE_HEAD = String.raw`
         form.elements.name.focus();
       }
 
+      // Delete (see deleteToTrash): asks first, then moves the file or the empty folder at
+      // path (a URL) to the trash and shows the folder it was in. Errors go to say(text, true).
+      window.mdDelete = async (path, say) => {
+        const name = decodeURIComponent(path.replace(/\/$/, "").split("/").pop());
+        const folder = path.endsWith("/");
+        if (!confirm("Move " + (folder ? "the folder " + name : name) + " to the trash?")) return;
+        try {
+          const res = await fetch("/__delete", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ path }),
+          });
+          const got = await res.json().catch(() => ({}));
+          if (!res.ok || !got.href) throw new Error(got.error || "It couldn't be deleted.");
+          location.replace(got.href);
+        } catch (err) {
+          say(err.message, true);
+        }
+      };
+
       document.addEventListener("DOMContentLoaded", () => {
+        // On an empty folder's page: its Delete button.
+        const deleteHere = document.querySelector(".delete-here");
+        if (deleteHere) deleteHere.addEventListener("click", () => window.mdDelete(location.pathname, (text) => alert(text)));
+
         // On a folder's page: its New button.
         const newHere = document.querySelector(".new-here");
         if (newHere) newHere.addEventListener("click", () => askNew(newHere.dataset.dir, newHere.dataset.name));
@@ -2848,6 +2873,7 @@ const EDIT_HEAD = String.raw`
           if (button.dataset.do === "source") { openSource(); return; }
           if (button.dataset.do === "editor") { openEditor(); return; }
           if (button.dataset.do === "next") { nextChange(); return; }
+          if (button.dataset.do === "delete") { if (window.mdDelete) window.mdDelete(location.pathname, say); return; }
           if (button.dataset.do === "whole") { openPlain(true); return; }
           if (button.dataset.do === "plain") { openPlain(false); return; }
           let where;
@@ -2910,13 +2936,17 @@ const EDIT_HEAD = String.raw`
 const editTools = (opts: { checklist: boolean; plain?: boolean; empty?: boolean; fresh?: boolean }) =>
   opts.plain ? plainTools(!!opts.empty, !!opts.fresh) : bookTools(opts.checklist);
 
+// Delete (see mdDelete in BROWSE_HEAD): not on a new note, which has no file yet.
+const DEL = `  <button type="button" data-do="delete" aria-label="Delete this file" title="Move this file to the trash (you are asked first)">🗑</button>
+`;
+
 const plainTools = (empty: boolean, fresh: boolean) => `<button class="edit-toggle" type="button" aria-label="Edit" title="Edit"></button>
 <div class="edit-bar" role="toolbar" aria-label="Editing" data-plain${empty ? " data-empty" : ""}${fresh ? " data-new" : ""}>
   <button type="button" data-do="whole" title="Write the whole file, with what you write shown as it will look">Write</button>
   <button type="button" data-do="plain" title="Edit the Markdown of the paragraphs you selected words in">Edit text</button>
   <button type="button" data-do="source" aria-label="See the Markdown of the selection" title="See the Markdown of the selection: how what you selected is written in the file">🔬</button>
   <button type="button" data-do="editor" title="Open the file in your own editor, at the selection (or at what the window shows)">Editor</button>
-  <span class="edit-msg" aria-live="polite"></span>
+${fresh ? "" : DEL}  <span class="edit-msg" aria-live="polite"></span>
 </div>
 <dialog class="edit-dialog" aria-label="Edit" data-katex="${KATEX}" data-math="${escapeHtml(PROTECT.source)}"></dialog>
 `;
@@ -2931,7 +2961,7 @@ const bookTools = (checklist: boolean) => `<button class="edit-toggle" type="but
   <button type="button" data-do="editor" title="Open the file in your own editor, at the selection (or at what the window shows)">Editor</button>
   <button type="button" data-do="next" title="Go to the next change on the page: a fix, a changed equation, a note or a warning. After the last, the first again">Next change</button>
   ${checklist ? '<a href="check-equations.md" title="The equations most worth comparing with the book">Equations to check</a>' : ""}
-  <span class="edit-msg" aria-live="polite"></span>
+${DEL}  <span class="edit-msg" aria-live="polite"></span>
 </div>
 <dialog class="edit-dialog" aria-label="Edit" data-katex="${KATEX}" data-math="${escapeHtml(PROTECT.source)}"></dialog>
 `;
@@ -4005,6 +4035,78 @@ async function makeNew(dir: string, kind: unknown, name: unknown): Promise<strin
   return urlPath(full);
 }
 
+/**
+ * Delete (see mdDelete in BROWSE_HEAD): a Markdown file, or a folder with nothing at all in it, is moved
+ * to the trash, as a file manager does (the freedesktop.org trash in $XDG_DATA_HOME/Trash,
+ * ~/.local/share/Trash: the file in files/, where it was and when in info/, so that it can be
+ * put back). A folder opened with `md` is not deleted here. Answers with the URL of the
+ * folder to show next.
+ */
+async function emptyFolder(dir: string): Promise<boolean> {
+  return !roots.has(dir) && (await readdir(dir).catch(() => ["?"])).length === 0;
+}
+
+async function toTrash(full: string): Promise<void> {
+  const trash = join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "Trash");
+  await mkdir(join(trash, "files"), { recursive: true });
+  await mkdir(join(trash, "info"), { recursive: true });
+  const t = new Date();
+  const two = (n: number) => String(n).padStart(2, "0");
+  const date =
+    `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())}` +
+    `T${two(t.getHours())}:${two(t.getMinutes())}:${two(t.getSeconds())}`;
+  const ext = extname(full);
+  const stem = basename(full, ext);
+  // A name not yet in the trash, claimed by writing its info file first (wx: only if new).
+  let name = basename(full);
+  for (let n = 2; ; n++) {
+    try {
+      if (await kindOf(join(trash, "files", name))) throw Object.assign(new Error(), { code: "EEXIST" });
+      await writeFile(join(trash, "info", name + ".trashinfo"),
+        `[Trash Info]\nPath=${urlPath(full)}\nDeletionDate=${date}\n`, { flag: "wx" });
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      name = `${stem}.${n}${ext}`;
+    }
+  }
+  const to = join(trash, "files", name);
+  try {
+    try {
+      await rename(full, to);
+    } catch (err) {
+      // (on another drive than the trash, as the phone's shared storage is from Termux's home)
+      if ((err as NodeJS.ErrnoException).code !== "EXDEV") throw err;
+      await cp(full, to, { recursive: true, preserveTimestamps: true });
+      await rm(full, { recursive: true });
+    }
+  } catch (err) {
+    await rm(join(trash, "info", name + ".trashinfo"), { force: true });
+    throw err;
+  }
+}
+
+async function deleteToTrash(full: string): Promise<string> {
+  const kind = await kindOf(full);
+  if (kind === "file" && !MD_FILE.test(full)) throw new EditError("Only Markdown files are deleted here.");
+  if (kind === "dir" && !(await emptyFolder(full))) {
+    throw new EditError(roots.has(full)
+      ? "A folder opened with md isn't deleted here."
+      : "Only an empty folder is deleted here, and this one has something in it (perhaps a file that isn't Markdown, which isn't listed).");
+  }
+  if (!kind) throw new EditError("It isn't there any more.");
+  try {
+    await toTrash(full);
+  } catch (err) {
+    throw new EditError(`It couldn't be moved to the trash: ${(err as Error).message}`);
+  }
+  newNotes.delete(full);
+  madeFolders.delete(full);
+  announce(full);
+  console.log(`Moved ${full} to the trash`);
+  return dirUrl(dirname(full));
+}
+
 /** The folder above, if it can be served too. */
 const parentOf = (dir: string) =>
   dirname(dir) !== dir && isServable(dirname(dir)) ? dirname(dir) : null;
@@ -4031,7 +4133,10 @@ async function renderDir(dir: string) {
   return page(
     name,
     `<h1>📁 ${escapeHtml(name)}</h1>\n` +
-      `<p><button class="new-here" type="button" data-dir="${escapeHtml(dirUrl(dir))}" data-name="${escapeHtml(name)}" title="A new note or folder here">＋ New</button></p>\n` +
+      `<p class="dir-buttons"><button class="new-here" type="button" data-dir="${escapeHtml(dirUrl(dir))}" data-name="${escapeHtml(name)}" title="A new note or folder here">＋ New</button>` +
+      // (only a folder with nothing at all in it: see deleteToTrash)
+      ((await emptyFolder(dir)) ? `<button class="delete-here" type="button" title="Move this empty folder to the trash (you are asked first)">🗑 Delete</button>` : "") +
+      `</p>\n` +
       `<ul class="listing">\n${items.join("\n")}\n</ul>`,
     { live: LIVE_RELOAD ? dir : undefined, dir: true, browse: dirUrl(dir), book: (await bookOf(dir)).title },
   );
@@ -5748,6 +5853,27 @@ const server = Bun.serve({
       }
       try {
         return Response.json({ href: await makeNew(dir, ask.kind, ask.name) });
+      } catch (err) {
+        if (err instanceof EditError) return Response.json({ error: err.message }, { status: 409 });
+        throw err;
+      }
+    }
+
+    // Delete: a Markdown file or an empty folder, to the trash (see deleteToTrash). Our own
+    // pages only, as with /__edit.
+    if (pathname === "/__delete") {
+      if (
+        req.method !== "POST" ||
+        req.headers.get("origin") !== url.origin ||
+        !req.headers.get("content-type")?.startsWith("application/json")
+      ) {
+        return Response.json({ error: "Forbidden" }, { status: 403 });
+      }
+      const ask = await req.json().catch(() => null);
+      const full = typeof ask?.path === "string" ? safePath(ask.path.replace(/\/$/, "")) : null;
+      if (!full || full === "/") return Response.json({ error: "This can't be deleted." }, { status: 404 });
+      try {
+        return Response.json({ href: await deleteToTrash(full) });
       } catch (err) {
         if (err instanceof EditError) return Response.json({ error: err.message }, { status: 409 });
         throw err;
