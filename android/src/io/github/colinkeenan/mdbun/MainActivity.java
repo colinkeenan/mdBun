@@ -3,9 +3,11 @@ package io.github.colinkeenan.mdbun;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -16,6 +18,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -26,6 +29,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -41,16 +45,29 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * The app's window: mdBun's pages, from its server on the phone (see ServerService), in a
  * browser view of the app's own. First it asks for "all files access", which Bun needs to read
  * and write files by their paths. A Markdown file opened with mdBun from a file manager is
  * shown, and "Open folder…" picks a folder to show, which is then the one mdBun starts on.
+ * "Your name…" and "Editor…" set what `md --name` and `md --editor` set on a computer.
  */
 public class MainActivity extends Activity {
     private static final int PICK_FOLDER = 1;
-    private static final int MENU_FOLDER = 1, MENU_BROWSER = 2, MENU_LOG = 3, MENU_STOP = 4, MENU_LICENCES = 5;
+    private static final int MENU_FOLDER = 1, MENU_BROWSER = 2, MENU_LOG = 3, MENU_STOP = 4, MENU_LICENCES = 5,
+        MENU_NAME = 6, MENU_EDITOR = 7;
+    /** How an editor is asked to open a file: as Markdown before plain text, to edit before to show. */
+    private static final String[] EDITOR_TYPES = {"text/markdown", "text/plain"};
+    private static final String[] EDITOR_ACTIONS = {Intent.ACTION_EDIT, Intent.ACTION_VIEW};
+
+    /** The window while it is to be seen: only then may the app start another (see openInEditor). */
+    static volatile MainActivity front;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private WebView web;
@@ -61,6 +78,8 @@ public class MainActivity extends Activity {
     private Intent pending;
     private boolean ready;
     private boolean waiting;
+    /** The dialog that asks which editor, while it is open. */
+    private AlertDialog asking;
 
     /** The folder mdBun starts on: the last one opened, or the phone's Documents. */
     static String homeFolder(Context c) {
@@ -118,6 +137,25 @@ public class MainActivity extends Activity {
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 0);
         }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        front = this;
+    }
+
+    @Override
+    protected void onStop() {
+        if (front == this) front = null;
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        // (answers the server, if it is waiting to hear which editor)
+        if (asking != null) asking.dismiss();
+        super.onDestroy();
     }
 
     @Override
@@ -240,6 +278,8 @@ public class MainActivity extends Activity {
     public boolean onCreateOptionsMenu(Menu menu) {
         menu.add(0, MENU_FOLDER, 0, "Open folder…");
         menu.add(0, MENU_BROWSER, 0, "Open in browser");
+        menu.add(0, MENU_NAME, 0, "Your name…");
+        menu.add(0, MENU_EDITOR, 0, "Editor…");
         menu.add(0, MENU_LOG, 0, "Server log");
         menu.add(0, MENU_STOP, 0, "Stop mdBun");
         menu.add(0, MENU_LICENCES, 0, "Licences");
@@ -254,6 +294,14 @@ public class MainActivity extends Activity {
                 return true;
             case MENU_BROWSER:
                 if (web.getUrl() != null) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(web.getUrl())));
+                return true;
+            case MENU_NAME:
+                askName();
+                return true;
+            case MENU_EDITOR:
+                pickEditor(true, app -> {
+                    if (app != null) toast("The Editor button opens a file in " + labelOf(app) + ".");
+                });
                 return true;
             case MENU_LOG:
                 showText("Server log", ServerService.logText());
@@ -285,6 +333,156 @@ public class MainActivity extends Activity {
         }
         getSharedPreferences("mdbun", MODE_PRIVATE).edit().putString("folder", path).apply();
         if (ready) open(path);
+    }
+
+    /** "Your name…": whose the changes made from a page are (as `md --name` sets). */
+    private void askName() {
+        EditText input = new EditText(this);
+        input.setSingleLine();
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PERSON_NAME
+            | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        input.setHint("Your name");
+        input.setText(ServerService.setting(this, "name"));
+        input.setSelection(input.getText().length());
+        FrameLayout box = new FrameLayout(this);
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, 0, pad, 0);
+        box.addView(input);
+        new AlertDialog.Builder(this)
+            .setTitle("Your name")
+            .setMessage("The changes you make from a page are marked as yours, with this name. "
+                + "Leave it empty to set none.")
+            .setView(box)
+            .setPositiveButton("Set", (d, which) -> {
+                try {
+                    ServerService.set(this, "name", input.getText().toString());
+                } catch (IOException e) {
+                    toast("The name couldn't be kept: " + e.getMessage());
+                    return;
+                }
+                String now = ServerService.setting(this, "name");
+                toast(now.isEmpty() ? "No name is set." : "Your changes are marked as made by " + now + ".");
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    /** The apps that offer to open a Markdown or a text file, by package, with their names. */
+    private Map<String, String> editors() {
+        PackageManager pm = getPackageManager();
+        Uri sample = FileShare.uriOf("/note.md");
+        Map<String, String> found = new HashMap<>();
+        for (String type : EDITOR_TYPES) {
+            for (String action : EDITOR_ACTIONS) {
+                Intent ask = new Intent(action).setDataAndType(sample, type);
+                for (ResolveInfo r : pm.queryIntentActivities(ask, PackageManager.MATCH_DEFAULT_ONLY)) {
+                    String app = r.activityInfo.packageName;
+                    if (!app.equals(getPackageName())) {
+                        found.put(app, String.valueOf(r.activityInfo.applicationInfo.loadLabel(pm)));
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    private String labelOf(String app) {
+        try {
+            PackageManager pm = getPackageManager();
+            return String.valueOf(pm.getApplicationInfo(app, 0).loadLabel(pm));
+        } catch (Exception e) {
+            return app;
+        }
+    }
+
+    /**
+     * "Editor…": the app that the page's Editor button opens a file in (as `md --editor` sets),
+     * picked from those that offer to open such a file. Then: the app picked, or null if none
+     * was. From the menu, the one that is set can also be forgotten.
+     */
+    private void pickEditor(boolean fromMenu, Consumer<String> then) {
+        Map<String, String> found = editors();
+        List<String> apps = new ArrayList<>(found.keySet());
+        apps.sort((a, b) -> found.get(a).compareToIgnoreCase(found.get(b)));
+        String[] names = new String[apps.size()];
+        for (int i = 0; i < names.length; i++) names[i] = found.get(apps.get(i));
+        String set = ServerService.setting(this, "editor");
+        boolean[] picked = {false};
+
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setNegativeButton("Cancel", null);
+        if (apps.isEmpty()) {
+            dialog.setTitle("Editor").setMessage("No app on this phone offers to open a Markdown or a text file. "
+                + "Install an editor for text, and it will be listed here.");
+        } else {
+            dialog.setTitle("The Editor button opens a file in");
+            dialog.setSingleChoiceItems(names, apps.indexOf(set), (d, which) -> {
+                try {
+                    ServerService.set(this, "editor", apps.get(which));
+                } catch (IOException e) {
+                    toast("The editor couldn't be kept: " + e.getMessage());
+                    d.dismiss();
+                    return;
+                }
+                picked[0] = true;
+                d.dismiss();
+                then.accept(apps.get(which));
+            });
+        }
+        if (fromMenu && !set.isEmpty()) {
+            dialog.setNeutralButton("Forget", (d, which) -> {
+                try {
+                    ServerService.set(this, "editor", "");
+                } catch (IOException e) {
+                    // (deleting a file doesn't say why not)
+                }
+                toast("No editor is set: the Editor button will ask which.");
+            });
+        }
+        dialog.setOnDismissListener(d -> {
+            if (asking == d) asking = null;
+            if (!picked[0]) then.accept(null);
+        });
+        AlertDialog shown = dialog.show();
+        if (!fromMenu) asking = shown;
+    }
+
+    /**
+     * The page's Editor button, as the server asks for it (see ServerService.answerEditor): the
+     * file in the editor that is set, or, with none set, in the one now picked, which is then
+     * set. Then: "ok" and the editor's name, or why not.
+     */
+    void openInEditor(String path, String app, Consumer<String> then) {
+        if (!app.isEmpty()) {
+            then.accept(startEditor(path, app));
+            return;
+        }
+        pickEditor(false, picked -> then.accept(picked == null ? "No editor was picked." : startEditor(path, picked)));
+    }
+
+    /**
+     * Android is asked to show the file in the app, which is let read and write it (see
+     * FileShare), in a task of its own, as an app started from the launcher has. An app can't
+     * be told a line, so the file opens as the app opens files.
+     */
+    private String startEditor(String path, String app) {
+        String name = labelOf(app);
+        Uri file = FileShare.uriOf(path);
+        for (String type : EDITOR_TYPES) {
+            for (String action : EDITOR_ACTIONS) {
+                try {
+                    startActivity(new Intent(action).setDataAndType(file, type).setPackage(app).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
+                    return "ok " + name;
+                } catch (ActivityNotFoundException e) {
+                    // (not asked this way: the next)
+                } catch (Exception e) {
+                    return name + " couldn't be started: " + e.getMessage();
+                }
+            }
+        }
+        return name + " has nothing that opens this file, or is no longer installed. "
+            + "Pick another under Editor… in mdBun's menu (⋮).";
     }
 
     private void showText(String title, String body) {

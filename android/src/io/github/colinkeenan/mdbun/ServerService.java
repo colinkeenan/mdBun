@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
@@ -25,6 +26,7 @@ import org.json.JSONArray;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -49,13 +51,19 @@ import java.util.concurrent.TimeUnit;
  * asks for through links in files/lib. mdBun's own files are copied out of the APK's assets to
  * files/mdbun when the app is new or updated.
  *
- * The server asks the app to put files in Android's trash (see APP_TRASH in server.ts): a line
- * of its output asks, a line of its input answers.
+ * The server asks the app for what only the app can do (see askApp in server.ts): to put a
+ * file in Android's trash, and to show a file in another app, the editor. A line of its output
+ * asks, a line of its input answers.
+ *
+ * The settings that `md --name` and `md --editor` write on a computer are written by the app's
+ * menu (see MainActivity), into the same files, where the server reads them.
  */
 public class ServerService extends Service {
     /** Not 3000, which mdBun in Termux uses. */
     static final int PORT = 3123;
     static final String ACTION_STOP = "io.github.colinkeenan.mdbun.STOP";
+    /** The notification was swiped away: show it again. */
+    static final String ACTION_SHOW = "io.github.colinkeenan.mdbun.SHOW";
     static final String EXTRA_FOLDER = "folder";
     private static final String CHANNEL = "server";
     private static final int NOTIFICATION = 1;
@@ -66,6 +74,8 @@ public class ServerService extends Service {
     private static final ArrayDeque<String> log = new ArrayDeque<>();
 
     private OutputStream toServer;
+    /** Started, and not stopped since. */
+    private volatile boolean started;
 
     static void say(String line) {
         synchronized (log) {
@@ -77,6 +87,39 @@ public class ServerService extends Service {
     static String logText() {
         synchronized (log) {
             return log.isEmpty() ? "(nothing yet)" : String.join("\n", log);
+        }
+    }
+
+    /** Where the server looks for mdBun's settings (see SETTINGS in server.ts). */
+    private static File settings(Context c) {
+        return new File(c.getFilesDir(), ".config");
+    }
+
+    /** A setting ("name", "editor") as the server reads it: its file's first line that says something. */
+    static String setting(Context c, String name) {
+        File file = new File(settings(c), "mdBun/" + name);
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+            for (String line; (line = r.readLine()) != null; ) {
+                line = line.trim();
+                if (!line.isEmpty() && !line.startsWith("#")) return line;
+            }
+        } catch (IOException e) {
+            // (not set)
+        }
+        return "";
+    }
+
+    /** Set it, or (to nothing) forget it. The server reads it each time, so it counts at once. */
+    static void set(Context c, String name, String value) throws IOException {
+        File file = new File(settings(c), "mdBun/" + name);
+        value = value.replaceAll("\\s+", " ").trim();
+        if (value.isEmpty()) {
+            file.delete();
+            return;
+        }
+        file.getParentFile().mkdirs();
+        try (OutputStream out = new FileOutputStream(file)) {
+            out.write((value + "\n").getBytes(StandardCharsets.UTF_8));
         }
     }
 
@@ -111,6 +154,16 @@ public class ServerService extends Service {
             stop();
             return START_NOT_STICKY;
         }
+        if (intent != null && ACTION_SHOW.equals(intent.getAction())) {
+            // (if this comes after the server was stopped, there is nothing to show again)
+            if (!started) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            getSystemService(NotificationManager.class).notify(NOTIFICATION, notification());
+            return START_STICKY;
+        }
+        started = true;
         showNotification();
         if (!running()) {
             String folder = intent == null ? null : intent.getStringExtra(EXTRA_FOLDER);
@@ -132,6 +185,7 @@ public class ServerService extends Service {
     }
 
     private void stop() {
+        started = false;
         Process p = server;
         server = null;
         if (p != null) p.destroy();
@@ -140,14 +194,19 @@ public class ServerService extends Service {
         stopSelf();
     }
 
-    private void showNotification() {
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "mdBun's server", NotificationManager.IMPORTANCE_LOW));
+    /**
+     * The notification stays for as long as the server runs. Android (from 14) lets any
+     * notification be swiped away, also one that is set as ongoing, and leaves the service
+     * running: so when it is swiped away, it is shown again. Only stopping mdBun removes it.
+     */
+    private Notification notification() {
         PendingIntent open = PendingIntent.getActivity(this, 0,
             new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 1,
             new Intent(this, ServerService.class).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, CHANNEL)
+        PendingIntent again = PendingIntent.getService(this, 2,
+            new Intent(this, ServerService.class).setAction(ACTION_SHOW), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_mdbun)
             .setContentTitle("mdBun is running")
             .setContentText("Your Markdown files are served on this phone only. Stop it when you're done.")
@@ -155,7 +214,14 @@ public class ServerService extends Service {
             .addAction(new Notification.Action.Builder(
                 Icon.createWithResource(this, R.drawable.ic_stat_mdbun), "Stop", stop).build())
             .setOngoing(true)
+            .setDeleteIntent(again)
             .build();
+    }
+
+    private void showNotification() {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "mdBun's server", NotificationManager.IMPORTANCE_LOW));
+        Notification n = notification();
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIFICATION, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         } else {
@@ -191,7 +257,8 @@ public class ServerService extends Service {
             env.put("TMPDIR", getCacheDir().getPath());
             env.put("XDG_CACHE_HOME", getCacheDir().getPath());
             env.put("PORT", String.valueOf(PORT));
-            env.put("MDBUN_TRASH", "app");
+            env.put("XDG_CONFIG_HOME", settings(this).getPath());
+            env.put("MDBUN_APP", "android");
             pb.directory(app);
             pb.redirectErrorStream(true);
             say("Starting mdBun on " + folder);
@@ -204,6 +271,8 @@ public class ServerService extends Service {
                     if (line.startsWith("@mdbun:trash ")) {
                         String ask = line;
                         new Thread(() -> answerTrash(ask), "mdbun-trash").start();
+                    } else if (line.startsWith("@mdbun:editor ")) {
+                        answerEditor(line);
                     } else {
                         say(line);
                     }
@@ -213,36 +282,66 @@ public class ServerService extends Service {
             say("The server ended (" + code + ").");
             if (server == p) {
                 server = null;
+                started = false;
                 stopForeground(STOP_FOREGROUND_REMOVE);
                 stopSelf();
             }
         } catch (Exception e) {
             say("mdBun couldn't be started: " + e);
             server = null;
+            started = false;
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
         }
     }
 
-    /** "@mdbun:trash 7 \"/storage/…\"": into Android's trash, and say how it went. */
+    /** The answer to what the server asked under this number. */
+    private synchronized void answer(String number, String answer) {
+        try {
+            toServer.write(("@mdbun:done " + number + " " + answer.replace('\n', ' ') + "\n")
+                .getBytes(StandardCharsets.UTF_8));
+            toServer.flush();
+        } catch (IOException e) {
+            // (the server has ended)
+        }
+    }
+
+    /** "@mdbun:trash 7 [\"/storage/…\"]": into Android's trash, and say how it went. */
     private void answerTrash(String ask) {
         String[] parts = ask.split(" ", 3);
         String answer;
         try {
-            String path = new JSONArray("[" + parts[2] + "]").getString(0);
+            String path = new JSONArray(parts[2]).getString(0);
             answer = trash(path);
             say(answer.equals("ok") ? "Moved " + path + " to Android's trash" : "Not moved to the trash: " + answer);
         } catch (Exception e) {
             answer = String.valueOf(e.getMessage());
         }
-        synchronized (this) {
-            try {
-                toServer.write(("@mdbun:trashed " + parts[1] + " " + answer.replace('\n', ' ') + "\n")
-                    .getBytes(StandardCharsets.UTF_8));
-                toServer.flush();
-            } catch (IOException e) {
-                // (the server has ended)
+        answer(parts[1], answer);
+    }
+
+    /**
+     * "@mdbun:editor 8 [\"/storage/…\", \"com.example.editor\"]": the file shown in that app,
+     * or, with no app named, in the one the app's window now asks for. Answered with "ok" and
+     * the editor's name, or with why not. Android lets an app start another only while it is
+     * itself in front, so this is the window's to do, and can't be done for a page that is
+     * shown in a browser.
+     */
+    private void answerEditor(String ask) {
+        String[] parts = ask.split(" ", 3);
+        try {
+            JSONArray about = new JSONArray(parts[2]);
+            String path = about.getString(0), app = about.getString(1);
+            MainActivity window = MainActivity.front;
+            if (window == null) {
+                answer(parts[1], "Only the mdBun app can open your editor, and only while it is in front: "
+                    + "press Editor on this page in the app.");
+                return;
             }
+            window.runOnUiThread(() -> window.openInEditor(path, app,
+                said -> new Thread(() -> answer(parts[1], said), "mdbun-editor").start()));
+        } catch (Exception e) {
+            answer(parts[1], String.valueOf(e.getMessage()));
         }
     }
 

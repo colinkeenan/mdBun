@@ -4047,37 +4047,47 @@ async function emptyFolder(dir: string): Promise<boolean> {
 }
 
 /**
- * In mdBun's Android app (MDBUN_TRASH=app), a file goes to Android's own trash, which file
- * managers show: only the app can put it there, so the server asks it, in a line of its output
- * ("@mdbun:trash 7 \"/storage/…/note.md\""), and the app answers in a line of its input
- * ("@mdbun:trashed 7 ok", or what went wrong). Android's trash takes no folders: an empty one
- * is simply removed there.
+ * In mdBun's Android app (MDBUN_APP=android), what only the app can do is asked of it: in a
+ * line of the server's output ("@mdbun:trash 7 [\"/storage/…/note.md\"]": what, a number, and
+ * what about), which the app answers in a line of the server's input ("@mdbun:done 7 ok", or
+ * what went wrong).
+ *
+ *  - trash: a file goes to Android's own trash, which file managers show. Android's trash
+ *    takes no folders: an empty one is simply removed there.
+ *  - editor: the file is shown in another app, the one picked in the app's menu (see openEditor).
  */
-const APP_TRASH = process.env.MDBUN_TRASH === "app";
+const IN_APP = process.env.MDBUN_APP === "android";
 const appAnswers = new Map<number, (answer: string) => void>();
 let appAsked = 0;
-if (APP_TRASH) {
+if (IN_APP) {
   (async () => {
     for await (const line of console) {
-      const m = /^@mdbun:trashed (\d+) (.*)$/.exec(line);
+      const m = /^@mdbun:done (\d+) (.*)$/.exec(line);
       if (m) appAnswers.get(Number(m[1]))?.(m[2]);
     }
   })();
 }
 
-async function appTrash(full: string): Promise<void> {
+async function askApp(what: string, about: string[], wait = 60_000): Promise<string> {
   const id = ++appAsked;
+  let late: ReturnType<typeof setTimeout>;
   const answer = await new Promise<string>((done) => {
     appAnswers.set(id, done);
-    setTimeout(() => done("the app didn't answer"), 60_000);
-    console.log(`@mdbun:trash ${id} ${JSON.stringify(full)}`);
+    late = setTimeout(() => done("the app didn't answer"), wait);
+    console.log(`@mdbun:${what} ${id} ${JSON.stringify(about)}`);
   });
+  clearTimeout(late!);
   appAnswers.delete(id);
+  return answer;
+}
+
+async function appTrash(full: string): Promise<void> {
+  const answer = await askApp("trash", [full]);
   if (answer !== "ok") throw new Error(answer);
 }
 
 async function toTrash(full: string): Promise<void> {
-  if (APP_TRASH) {
+  if (IN_APP) {
     if ((await kindOf(full)) === "dir") await rmdir(full);
     else await appTrash(full);
     return;
@@ -5472,6 +5482,7 @@ function previewPlain(edit: any) {
 // In Termux the editor may be an Android app, named by its package (com.example.editor, or
 // com.example.editor/.Activity): Android is asked to show the file in it, as termux-open asks
 // for any app. An app can't be told a line, so the file opens as the app opens files.
+// In mdBun's own Android app it always is one, and the app starts it (see openFromApp).
 const AT_COLONS = ["{file}:{line}:{column}"];
 const AT_GOTO = ["--goto", "{file}:{line}:{column}"];
 const AT_PLUS = ["+{line}:{column}", "{file}"];
@@ -5661,7 +5672,20 @@ function terminalCommand(): string[] | null {
   return name ? [name, ...TERMINALS[name]] : null;
 }
 
+/**
+ * In the Android app the editor is another app, which the app itself starts: the one picked
+ * under "Editor…" in its menu, or, with none picked yet, the one it now asks for (which may
+ * take the reader a while). The app answers "ok" and the editor's name, or why not.
+ */
+async function openFromApp(file: string) {
+  const answer = await askApp("editor", [file, (await setting(EDITOR_SETTING)) ?? ""], 10 * 60_000);
+  if (!answer.startsWith("ok ")) throw new EditError(answer);
+  console.log(`Opened ${file} in ${answer.slice(3)}`);
+  return { ran: true, editor: answer.slice(3), line: null };
+}
+
 async function openEditor(file: string, src: string, edit: any) {
+  if (IN_APP) return openFromApp(file);
   // Where: the selection, or (nothing selected) what the window shows, if that can be found.
   let place: ReturnType<typeof lineColumn> | null = null;
   if (edit.where) {
