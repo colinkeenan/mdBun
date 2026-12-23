@@ -14,9 +14,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- The apps that offer to open a Markdown or a text file: Android only tells an app of the
-         others it says it asks about. They are listed under "Editor…" in the menu. -->
+    <!-- The page's Editor button may have Termux run an editor, such as nvim, on the file:
+         Termux's own permission for that, which Android asks the reader to give. -->
+    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+
+    <!-- The apps that offer to open a Markdown or a text file, and Termux: Android only tells an
+         app of the others it says it asks about. They are listed under "Editor…" in the menu. -->
     <queries>
+        <package android:name="com.termux" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="content" android:mimeType="text/*" />

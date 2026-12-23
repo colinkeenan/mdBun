@@ -4054,7 +4054,8 @@ async function emptyFolder(dir: string): Promise<boolean> {
  *
  *  - trash: a file goes to Android's own trash, which file managers show. Android's trash
  *    takes no folders: an empty one is simply removed there.
- *  - editor: the file is shown in another app, the one picked in the app's menu (see openEditor).
+ *  - editor: the file is shown in another app, the one picked in the app's menu (see openFromApp).
+ *  - termux: Termux runs a command, the editor on the file.
  */
 const IN_APP = process.env.MDBUN_APP === "android";
 const appAnswers = new Map<number, (answer: string) => void>();
@@ -5482,7 +5483,8 @@ function previewPlain(edit: any) {
 // In Termux the editor may be an Android app, named by its package (com.example.editor, or
 // com.example.editor/.Activity): Android is asked to show the file in it, as termux-open asks
 // for any app. An app can't be told a line, so the file opens as the app opens files.
-// In mdBun's own Android app it always is one, and the app starts it (see openFromApp).
+// In mdBun's own Android app the app starts the editor: another app, or a command that it has
+// Termux run (see openFromApp).
 const AT_COLONS = ["{file}:{line}:{column}"];
 const AT_GOTO = ["--goto", "{file}:{line}:{column}"];
 const AT_PLUS = ["+{line}:{column}", "{file}"];
@@ -5672,20 +5674,49 @@ function terminalCommand(): string[] | null {
   return name ? [name, ...TERMINALS[name]] : null;
 }
 
+/** The editor among a setting's words, and the command that opens the file in it at the place. */
+function editorCommand(words: string[], fill: (word: string) => string) {
+  // (a terminal may be named before it: "konsole -e nvim")
+  const known = words.findIndex((w) => EDITORS[basename(w)]);
+  const editor = known >= 0 ? EDITORS[basename(words[known])] : undefined;
+  const name = basename(words[Math.max(known, 0)]);
+  const argv = (words.some((w) => w.includes("{file}")) ? words : [...words, ...(editor?.at ?? AT_LINE)]).map(fill);
+  return { known, editor, name, argv };
+}
+
 /**
- * In the Android app the editor is another app, which the app itself starts: the one picked
- * under "Editor…" in its menu, or, with none picked yet, the one it now asks for (which may
- * take the reader a while). The app answers "ok" and the editor's name, or why not.
+ * In the Android app the editor is started by the app itself, which is asked to (see askApp).
+ * What is set, under "Editor…" in the app's menu, is one of two:
+ *
+ *  - another app, by its package: the app shows the file in it ("editor"), and answers "ok" and
+ *    the editor's name. An app can't be told a line.
+ *  - a command, as `md --editor` takes: the app has Termux run it on the file, at the place
+ *    ("termux"), and answers "ok".
+ *
+ * With nothing set that will do, the app asks the reader which (who may take a while), and
+ * answers "picked" once it is set: then it is asked again, with what was picked. Any other
+ * answer is why not.
  */
-async function openFromApp(file: string) {
-  const answer = await askApp("editor", [file, (await setting(EDITOR_SETTING)) ?? ""], 10 * 60_000);
-  if (!answer.startsWith("ok ")) throw new EditError(answer);
-  console.log(`Opened ${file} in ${answer.slice(3)}`);
-  return { ran: true, editor: answer.slice(3), line: null };
+async function openFromApp(file: string, fill: (word: string) => string, line: number | null) {
+  for (let again = false; ; again = true) {
+    const set = (await setting(EDITOR_SETTING)) ?? "";
+    const words = shellWords(set);
+    if (words.length > 1 || (words.length === 1 && !ANDROID_APP.test(words[0]))) {
+      const { name, argv } = editorCommand(words, fill);
+      const answer = await askApp("termux", argv);
+      if (answer !== "ok") throw new EditError(answer);
+      console.log(`Opened ${file} in ${name}, in Termux`);
+      return { ran: true, editor: name, line };
+    }
+    const answer = await askApp("editor", [file, set], 10 * 60_000);
+    if (answer === "picked" && !again) continue;
+    if (!answer.startsWith("ok ")) throw new EditError(answer);
+    console.log(`Opened ${file} in ${answer.slice(3)}`);
+    return { ran: true, editor: answer.slice(3), line: null };
+  }
 }
 
 async function openEditor(file: string, src: string, edit: any) {
-  if (IN_APP) return openFromApp(file);
   // Where: the selection, or (nothing selected) what the window shows, if that can be found.
   let place: ReturnType<typeof lineColumn> | null = null;
   if (edit.where) {
@@ -5701,6 +5732,7 @@ async function openEditor(file: string, src: string, edit: any) {
       k === "file" ? file : String(at[k]),
     );
   const where = place ? `at line ${place.line}` : "at its start";
+  if (IN_APP) return openFromApp(file, fill, place?.line ?? null);
 
   const setting = await editorSetting();
   if (!setting) {
@@ -5726,11 +5758,7 @@ async function openEditor(file: string, src: string, edit: any) {
     console.log(`Opened ${file} in ${words[0]}`);
     return { ran: true, editor: words[0], line: null };
   }
-  // The editor among the words (a terminal may be named before it: "konsole -e nvim").
-  const known = words.findIndex((w) => EDITORS[basename(w)]);
-  const editor = known >= 0 ? EDITORS[basename(words[known])] : undefined;
-  const name = basename(words[Math.max(known, 0)]);
-  const argv = (words.some((w) => w.includes("{file}")) ? words : [...words, ...(editor?.at ?? AT_LINE)]).map(fill);
+  const { known, editor, name, argv } = editorCommand(words, fill);
   const command = argv.map(shellQuote).join(" ");
   const inTerminal =
     known === 0 && (editor!.terminal || words.some((w) => ["-nw", "-t", "-tty", "--tty", "--no-window-system"].includes(w)));

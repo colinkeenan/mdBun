@@ -17,6 +17,7 @@ import android.graphics.drawable.Icon;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.IBinder;
 import android.provider.MediaStore;
 import android.system.Os;
@@ -37,8 +38,11 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * mdBun's server, kept running by a foreground service (with its notification) so that Android
@@ -52,8 +56,8 @@ import java.util.concurrent.TimeUnit;
  * files/mdbun when the app is new or updated.
  *
  * The server asks the app for what only the app can do (see askApp in server.ts): to put a
- * file in Android's trash, and to show a file in another app, the editor. A line of its output
- * asks, a line of its input answers.
+ * file in Android's trash, to show a file in another app, the editor, and to have Termux run
+ * an editor on a file. A line of its output asks, a line of its input answers.
  *
  * The settings that `md --name` and `md --editor` write on a computer are written by the app's
  * menu (see MainActivity), into the same files, where the server reads them.
@@ -64,7 +68,10 @@ public class ServerService extends Service {
     static final String ACTION_STOP = "io.github.colinkeenan.mdbun.STOP";
     /** The notification was swiped away: show it again. */
     static final String ACTION_SHOW = "io.github.colinkeenan.mdbun.SHOW";
+    /** Termux says how a command went that it was asked to run (see answerTermux). */
+    static final String ACTION_TERMUX = "io.github.colinkeenan.mdbun.TERMUX";
     static final String EXTRA_FOLDER = "folder";
+    private static final String EXTRA_ASKED = "asked";
     private static final String CHANNEL = "server";
     private static final int NOTIFICATION = 1;
 
@@ -72,6 +79,9 @@ public class ServerService extends Service {
     static volatile Process server;
     /** The last lines it printed, and what the app did with it, for "Server log". */
     private static final ArrayDeque<String> log = new ArrayDeque<>();
+
+    /** Why Termux didn't run a command, for each one that is waited for, by its number. */
+    private static final Map<Integer, CompletableFuture<String>> termux = new ConcurrentHashMap<>();
 
     private OutputStream toServer;
     /** Started, and not stopped since. */
@@ -154,13 +164,15 @@ public class ServerService extends Service {
             stop();
             return START_NOT_STICKY;
         }
-        if (intent != null && ACTION_SHOW.equals(intent.getAction())) {
-            // (if this comes after the server was stopped, there is nothing to show again)
+        boolean show = intent != null && ACTION_SHOW.equals(intent.getAction());
+        if (show || (intent != null && ACTION_TERMUX.equals(intent.getAction()))) {
+            // (if this comes after the server was stopped, there is nothing to do)
             if (!started) {
                 stopSelf();
                 return START_NOT_STICKY;
             }
-            getSystemService(NotificationManager.class).notify(NOTIFICATION, notification());
+            if (show) getSystemService(NotificationManager.class).notify(NOTIFICATION, notification());
+            else termuxSaid(intent);
             return START_STICKY;
         }
         started = true;
@@ -273,6 +285,9 @@ public class ServerService extends Service {
                         new Thread(() -> answerTrash(ask), "mdbun-trash").start();
                     } else if (line.startsWith("@mdbun:editor ")) {
                         answerEditor(line);
+                    } else if (line.startsWith("@mdbun:termux ")) {
+                        String ask = line;
+                        new Thread(() -> answerTermux(ask), "mdbun-termux").start();
                     } else {
                         say(line);
                     }
@@ -334,8 +349,7 @@ public class ServerService extends Service {
             String path = about.getString(0), app = about.getString(1);
             MainActivity window = MainActivity.front;
             if (window == null) {
-                answer(parts[1], "Only the mdBun app can open your editor, and only while it is in front: "
-                    + "press Editor on this page in the app.");
+                answer(parts[1], NOT_IN_FRONT);
                 return;
             }
             window.runOnUiThread(() -> window.openInEditor(path, app,
@@ -343,6 +357,68 @@ public class ServerService extends Service {
         } catch (Exception e) {
             answer(parts[1], String.valueOf(e.getMessage()));
         }
+    }
+
+    private static final String NOT_IN_FRONT =
+        "Only the mdBun app can open your editor, and only while it is in front: press Editor on this page in the app.";
+
+    /**
+     * "@mdbun:termux 9 [\"nvim\", \"+12\", \"/storage/…\"]": the command run by Termux, in a
+     * new session of its terminal. Answered with "ok", or with why not.
+     *
+     * Termux only says how a command went when it has ended, which an editor does when the
+     * reader is done with it; but what keeps it from running the command at all (it isn't
+     * let take commands from other apps, there is no such program) it says at once. So that
+     * is waited for, for a moment, and no word in that time is taken as the editor running.
+     */
+    private void answerTermux(String ask) {
+        String[] parts = ask.split(" ", 3);
+        int asked = Integer.parseInt(parts[1]);
+        CompletableFuture<String> failed = new CompletableFuture<>();
+        try {
+            JSONArray about = new JSONArray(parts[2]);
+            String[] command = new String[about.length()];
+            for (int i = 0; i < command.length; i++) command[i] = about.getString(i);
+            MainActivity window = MainActivity.front;
+            if (window == null) {
+                answer(parts[1], NOT_IN_FRONT);
+                return;
+            }
+            // (Termux fills in how it went, so it has to be let change what it sends back)
+            PendingIntent said = PendingIntent.getService(this, 100 + asked,
+                new Intent(this, ServerService.class).setAction(ACTION_TERMUX).putExtra(EXTRA_ASKED, asked),
+                PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_MUTABLE);
+            termux.put(asked, failed);
+            window.runOnUiThread(() -> {
+                String refused = window.runInTermux(command, said);
+                if (refused != null) failed.complete(refused);
+            });
+            String why;
+            try {
+                why = failed.get(2500, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException e) {
+                why = null;
+            }
+            answer(parts[1], why == null ? "ok" : why);
+        } catch (Exception e) {
+            answer(parts[1], String.valueOf(e.getMessage()));
+        } finally {
+            termux.remove(asked);
+        }
+    }
+
+    /** What Termux sends back about a command: only why it wasn't run is of use (see answerTermux). */
+    private void termuxSaid(Intent intent) {
+        CompletableFuture<String> failed = termux.get(intent.getIntExtra(EXTRA_ASKED, 0));
+        Bundle result = intent.getBundleExtra("result");
+        String why = result == null ? null : result.getString("errmsg");
+        if (failed == null || why == null || why.trim().isEmpty()) return;
+        say("Termux: " + why);
+        if (why.contains("allow-external-apps")) {
+            why = "Termux doesn't take commands from other apps yet. In Termux, add the line "
+                + "\"allow-external-apps = true\" to ~/.termux/termux.properties, then press Editor again.";
+        }
+        failed.complete("Termux didn't run the editor. " + why.trim());
     }
 
     /**

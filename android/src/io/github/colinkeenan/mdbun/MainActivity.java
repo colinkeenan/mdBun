@@ -3,6 +3,7 @@ package io.github.colinkeenan.mdbun;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -46,17 +47,20 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 /**
  * The app's window: mdBun's pages, from its server on the phone (see ServerService), in a
  * browser view of the app's own. First it asks for "all files access", which Bun needs to read
  * and write files by their paths. A Markdown file opened with mdBun from a file manager is
  * shown, and "Open folder…" picks a folder to show, which is then the one mdBun starts on.
- * "Your name…" and "Editor…" set what `md --name` and `md --editor` set on a computer.
+ * "Your name…" and "Editor…" set what `md --name` and `md --editor` set on a computer; the
+ * editor is another app, or a command that Termux runs.
  */
 public class MainActivity extends Activity {
     private static final int PICK_FOLDER = 1;
@@ -65,6 +69,13 @@ public class MainActivity extends Activity {
     /** How an editor is asked to open a file: as Markdown before plain text, to edit before to show. */
     private static final String[] EDITOR_TYPES = {"text/markdown", "text/plain"};
     private static final String[] EDITOR_ACTIONS = {Intent.ACTION_EDIT, Intent.ACTION_VIEW};
+
+    private static final String TERMUX = "com.termux";
+    private static final String TERMUX_BIN = "/data/data/com.termux/files/usr/bin/";
+    /** Android's permission, which Termux defines, to have Termux run a command. */
+    private static final String TERMUX_RUN = "com.termux.permission.RUN_COMMAND";
+    /** An app's package, as the editor's setting names one; anything else is a command (ANDROID_APP in server.ts). */
+    private static final Pattern APP = Pattern.compile("[A-Za-z]\\w*(?:\\.[A-Za-z_]\\w*)+(?:/[\\w.$]+)?");
 
     /** The window while it is to be seen: only then may the app start another (see openInEditor). */
     static volatile MainActivity front;
@@ -299,8 +310,8 @@ public class MainActivity extends Activity {
                 askName();
                 return true;
             case MENU_EDITOR:
-                pickEditor(true, app -> {
-                    if (app != null) toast("The Editor button opens a file in " + labelOf(app) + ".");
+                pickEditor(true, set -> {
+                    if (set != null) toast("The Editor button opens a file in " + editorName(set) + ".");
                 });
                 return true;
             case MENU_LOG:
@@ -377,7 +388,8 @@ public class MainActivity extends Activity {
                 Intent ask = new Intent(action).setDataAndType(sample, type);
                 for (ResolveInfo r : pm.queryIntentActivities(ask, PackageManager.MATCH_DEFAULT_ONLY)) {
                     String app = r.activityInfo.packageName;
-                    if (!app.equals(getPackageName())) {
+                    // (not Termux as an app that opens a file: see askTermuxCommand)
+                    if (!app.equals(getPackageName()) && !app.equals(TERMUX)) {
                         found.put(app, String.valueOf(r.activityInfo.applicationInfo.loadLabel(pm)));
                     }
                 }
@@ -395,47 +407,66 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** What is set as the editor, as the reader knows it: an app's name, or a command in Termux. */
+    private String editorName(String set) {
+        return APP.matcher(set).matches() ? labelOf(set) : "Termux, with " + set;
+    }
+
+    private boolean hasTermux() {
+        try {
+            getPackageManager().getPackageInfo(TERMUX, 0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean setEditor(String value) {
+        try {
+            ServerService.set(this, "editor", value);
+            return true;
+        } catch (IOException e) {
+            toast("The editor couldn't be kept: " + e.getMessage());
+            return false;
+        }
+    }
+
     /**
-     * "Editor…": the app that the page's Editor button opens a file in (as `md --editor` sets),
-     * picked from those that offer to open such a file. Then: the app picked, or null if none
-     * was. From the menu, the one that is set can also be forgotten.
+     * "Editor…": what the page's Editor button opens a file in (as `md --editor` sets). It is
+     * an app, picked from those that offer to open such a file, or, where Termux is installed,
+     * a command for Termux to run (see askTermuxCommand). Then: what was set, or null if
+     * nothing was. From the menu, what is set can also be forgotten.
      */
     private void pickEditor(boolean fromMenu, Consumer<String> then) {
         Map<String, String> found = editors();
         List<String> apps = new ArrayList<>(found.keySet());
         apps.sort((a, b) -> found.get(a).compareToIgnoreCase(found.get(b)));
-        String[] names = new String[apps.size()];
-        for (int i = 0; i < names.length; i++) names[i] = found.get(apps.get(i));
+        List<String> names = new ArrayList<>();
+        for (String app : apps) names.add(found.get(app));
         String set = ServerService.setting(this, "editor");
+        boolean command = !set.isEmpty() && !APP.matcher(set).matches();
+        boolean termux = hasTermux();
+        if (termux) names.add(command ? "Termux, with " + set + "…" : "Termux, with nvim or another editor in it…");
         boolean[] picked = {false};
 
         AlertDialog.Builder dialog = new AlertDialog.Builder(this).setNegativeButton("Cancel", null);
-        if (apps.isEmpty()) {
+        if (names.isEmpty()) {
             dialog.setTitle("Editor").setMessage("No app on this phone offers to open a Markdown or a text file. "
                 + "Install an editor for text, and it will be listed here.");
         } else {
             dialog.setTitle("The Editor button opens a file in");
-            dialog.setSingleChoiceItems(names, apps.indexOf(set), (d, which) -> {
-                try {
-                    ServerService.set(this, "editor", apps.get(which));
-                } catch (IOException e) {
-                    toast("The editor couldn't be kept: " + e.getMessage());
-                    d.dismiss();
-                    return;
-                }
+            int now = command && termux ? apps.size() : apps.indexOf(set);
+            dialog.setSingleChoiceItems(names.toArray(new String[0]), now, (d, which) -> {
+                // (then: here, or after the dialog that follows)
                 picked[0] = true;
                 d.dismiss();
-                then.accept(apps.get(which));
+                if (which == apps.size()) askTermuxCommand(fromMenu, command ? set : "nvim", then);
+                else then.accept(setEditor(apps.get(which)) ? apps.get(which) : null);
             });
         }
         if (fromMenu && !set.isEmpty()) {
             dialog.setNeutralButton("Forget", (d, which) -> {
-                try {
-                    ServerService.set(this, "editor", "");
-                } catch (IOException e) {
-                    // (deleting a file doesn't say why not)
-                }
-                toast("No editor is set: the Editor button will ask which.");
+                if (setEditor("")) toast("No editor is set: the Editor button will ask which.");
             });
         }
         dialog.setOnDismissListener(d -> {
@@ -447,16 +478,114 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * The page's Editor button, as the server asks for it (see ServerService.answerEditor): the
-     * file in the editor that is set, or, with none set, in the one now picked, which is then
-     * set. Then: "ok" and the editor's name, or why not.
+     * An editor that runs in Termux, as nvim: the command that Termux is to run. The server
+     * adds the file to it, and the line (see openFromApp in server.ts, and runInTermux).
+     * Opening the file "with Termux" as with any app would not do: Termux then makes a copy
+     * of the file in its ~/downloads and edits the copy.
+     */
+    private void askTermuxCommand(boolean fromMenu, String start, Consumer<String> then) {
+        EditText input = new EditText(this);
+        input.setSingleLine();
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setTypeface(Typeface.MONOSPACE);
+        input.setText(start);
+        input.setSelection(input.getText().length());
+        FrameLayout box = new FrameLayout(this);
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, 0, pad, 0);
+        box.addView(input);
+        boolean[] set = {false};
+        AlertDialog shown = new AlertDialog.Builder(this)
+            .setTitle("Editor in Termux")
+            .setMessage("The command that edits a file in Termux, such as nvim or micro. mdBun adds the file "
+                + "and the line to it.\n\nTermux has to be told to take commands from other apps, with this line in "
+                + "~/.termux/termux.properties:\n\nallow-external-apps = true\n\nAndroid then asks you to let mdBun "
+                + "run commands in Termux.")
+            .setView(box)
+            .setPositiveButton("Set", (d, which) -> {
+                String command = input.getText().toString().trim();
+                if (command.isEmpty()) return;
+                if (APP.matcher(command).matches()) {
+                    toast("A command with a dot in its name is taken for an app: write its whole path.");
+                    return;
+                }
+                if (!setEditor(command)) return;
+                set[0] = true;
+                // (asked for now; from the Editor button, runInTermux asks in a moment)
+                if (fromMenu && checkSelfPermission(TERMUX_RUN) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[] {TERMUX_RUN}, 0);
+                }
+                then.accept(ServerService.setting(this, "editor"));
+            })
+            .setNegativeButton("Cancel", null)
+            .setOnDismissListener(d -> {
+                if (asking == d) asking = null;
+                if (!set[0]) then.accept(null);
+            })
+            .show();
+        if (!fromMenu) asking = shown;
+    }
+
+    /**
+     * The page's Editor button, where the editor is an app, as the server asks for it (see
+     * ServerService.answerEditor). Then: "ok" and the editor's name, or why not. With no
+     * editor set, the reader is asked which: then "picked", for the server to ask again with
+     * what is now set. So too where Termux is set as an app that opens a file, as could be
+     * picked once: it would edit a copy (see askTermuxCommand).
      */
     void openInEditor(String path, String app, Consumer<String> then) {
-        if (!app.isEmpty()) {
+        if (!app.isEmpty() && !app.equals(TERMUX)) {
             then.accept(startEditor(path, app));
             return;
         }
-        pickEditor(false, picked -> then.accept(picked == null ? "No editor was picked." : startEditor(path, picked)));
+        pickEditor(false, picked -> then.accept(picked == null ? "No editor was picked." : "picked"));
+    }
+
+    /**
+     * The page's Editor button, where the editor is a command in Termux (see
+     * ServerService.answerTermux): Termux is asked to run it in a new session of its terminal,
+     * as it lets other apps ask (its RUN_COMMAND), and to say to `said` how that went. Null if
+     * it was asked, or else why it wasn't.
+     *
+     * Termux takes this only from an app that Android's permission for it was given, and
+     * only if its own settings allow it, which it says to `said` if they don't. Its window is
+     * opened from here, since Termux can bring it to the front itself only where it is let
+     * draw over other apps.
+     */
+    String runInTermux(String[] command, PendingIntent said) {
+        if (!hasTermux()) {
+            return "Termux isn't installed. Pick another editor under Editor… in mdBun's menu (⋮).";
+        }
+        if (checkSelfPermission(TERMUX_RUN) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {TERMUX_RUN}, 0);
+            return "mdBun needs Android's permission to run commands in Termux. Allow it, then press Editor again. "
+                + "If Android didn't ask, it is in Android's settings for the mdBun app, under Permissions, "
+                + "Additional permissions.";
+        }
+        // (Termux looks for a program by its path, not on its PATH)
+        String program = command[0].contains("/") ? command[0] : TERMUX_BIN + command[0];
+        Intent run = new Intent("com.termux.RUN_COMMAND")
+            .setClassName(TERMUX, "com.termux.app.RunCommandService")
+            .putExtra("com.termux.RUN_COMMAND_PATH", program)
+            .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", Arrays.copyOfRange(command, 1, command.length))
+            .putExtra("com.termux.RUN_COMMAND_BACKGROUND", false)
+            // (0: the new session is the one shown)
+            .putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
+            .putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", said);
+        try {
+            // (as a foreground service, which Termux makes of it: one of an app that isn't
+            // running may not be started otherwise)
+            startForegroundService(run);
+        } catch (Exception e) {
+            return "Termux couldn't be asked to run the editor: " + e.getMessage();
+        }
+        try {
+            Intent window = getPackageManager().getLaunchIntentForPackage(TERMUX);
+            if (window != null) startActivity(window);
+        } catch (Exception e) {
+            // (the session is there when Termux is opened by hand)
+        }
+        return null;
     }
 
     /**
