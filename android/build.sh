@@ -31,6 +31,12 @@ cp res/drawable/*.xml "$out/res/drawable/"
 cp ../icon.png "$out/res/drawable/icon.png"
 cp ../server.ts ../emojis.json ../favicon.svg "$out/assets/mdbun/"
 cp -r ../fonts "$out/assets/mdbun/"
+# mdBun's documents, laid out as here so that their links work: Help in the app's menu shows
+# them (see HELP_URL in server.ts).
+mkdir -p "$out/assets/mdbun/android"
+cp ../README.md ../MANUAL.md ../LICENSE "$out/assets/mdbun/"
+cp README.md "$out/assets/mdbun/android/"
+cp -r ../screenshots "$out/assets/mdbun/"
 # Licences, shown under Licences in the app's menu (see fetch.sh).
 cp .cache/licenses/* "$out/assets/licenses/"
 cp ../LICENSE "$out/assets/licenses/mdBun-LICENSE.txt"

@@ -231,7 +231,7 @@ In pdf2md's window, enter `md` as the Reader and "Open Book" starts mdBun on the
 
 ## Installing
 
-The [README](README.md#install) has the commands for Linux and the steps for the Android app. [android/README.md](android/README.md) says what the app does differently from `md` (its menu, Open with, the trash) and how to build it yourself.
+The [README](README.md#install) has the commands for Linux and the steps for the Android app. [android/README.md](android/README.md) says what the app does differently from `md` (its menu, Open with, the trash) and how to build it yourself; in the app, **Help** in the menu (⋮) shows it, and this manual.
 
 `bun run build` makes the `md` command for your computer and puts it in the `build/` folder: it writes in where you cloned mdBun and where Bun is, so there is nothing to edit. `install` then copies it to where your system finds it. Run both again if you move the cloned folder.
 

@@ -3729,8 +3729,9 @@ function wasShown(html: string): string {
 // pdf2md lists there the equations of a book most worth comparing with the book.
 const CHECKLIST = "check-equations.md";
 
-// Re-read the file on every request so edits show up on refresh.
-async function renderFile(path: string) {
+// Re-read the file on every request so edits show up on refresh. One of mdBun's own documents
+// (see HELP_URL) is only read: its page has no 📂, no ✏️ and no reloading.
+async function renderFile(path: string, own = false) {
   const source = await textOf(path);
   const title =
     plainHeading(source.match(/^#\s+(.+)$/m)?.[1] ?? "") || basename(path, extname(path));
@@ -3751,16 +3752,18 @@ async function renderFile(path: string) {
     face,
     measure,
     indent,
-    live: LIVE_RELOAD ? path : undefined,
-    browse: dirUrl(dirname(path)),
     place: true,
-    edit: {
-      checklist,
-      plain: await plainNote(path, source),
-      empty: !source.trim(),
-      // (a new note not saved yet: see newNote)
-      fresh: newNotes.has(path) && !(await Bun.file(path).exists()),
-    },
+    ...(own ? {} : {
+      live: LIVE_RELOAD ? path : undefined,
+      browse: dirUrl(dirname(path)),
+      edit: {
+        checklist,
+        plain: await plainNote(path, source),
+        empty: !source.trim(),
+        // (a new note not saved yet: see newNote)
+        fresh: newNotes.has(path) && !(await Bun.file(path).exists()),
+      },
+    }),
   });
 }
 
@@ -5854,6 +5857,12 @@ open(FILE, FILE_KIND);
 const ICON_URL = "/__icon.svg";
 const ICON_FILE = join(import.meta.dir, "favicon.svg");
 
+// mdBun's own documents, where they are beside server.ts: in the Android app, whose Help shows
+// them (android/build.sh packs them), and in a clone. They are served under /__help/ as they
+// lie in the repository, so the links between them work, whatever folders are opened.
+const HELP_URL = "/__help/";
+const HELP_FILE = /^(?:README\.md|MANUAL\.md|LICENSE|android\/README\.md|screenshots\/[\w-]+\.(?:png|md))$/;
+
 const server = Bun.serve({
   port: PORT,
   hostname: "127.0.0.1", // never reachable from other machines
@@ -6010,6 +6019,17 @@ const server = Bun.serve({
       return new Response(Bun.file(ICON_FILE), {
         headers: { "content-type": "image/svg+xml", "cache-control": "no-cache" },
       });
+    }
+
+    if (pathname.startsWith(HELP_URL)) {
+      const name = pathname.slice(HELP_URL.length);
+      const full = join(import.meta.dir, name);
+      if (!HELP_FILE.test(name) || (await kindOf(full)) !== "file") {
+        return page("Not found", "<h1>404</h1><p>Page not found.</p>", { status: 404 });
+      }
+      if (MD_FILE.test(name)) return renderFile(full, true);
+      // (the licence has no ending to tell a browser that it is text)
+      return new Response(Bun.file(full), name === "LICENSE" ? { headers: { "content-type": "text/plain; charset=utf-8" } } : undefined);
     }
 
     // Serve files (Markdown and images etc.) from the opened folders.

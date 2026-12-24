@@ -60,12 +60,15 @@ import java.util.regex.Pattern;
  * and write files by their paths. A Markdown file opened with mdBun from a file manager is
  * shown, and "Open folder…" picks a folder to show, which is then the one mdBun starts on.
  * "Your name…" and "Editor…" set what `md --name` and `md --editor` set on a computer; the
- * editor is another app, or a command that Termux runs.
+ * editor is another app, or a command that Termux runs. "Help" shows mdBun's own documents,
+ * which the app carries: this app's page first, which links to the manual.
  */
 public class MainActivity extends Activity {
     private static final int PICK_FOLDER = 1;
     private static final int MENU_FOLDER = 1, MENU_BROWSER = 2, MENU_LOG = 3, MENU_STOP = 4, MENU_LICENCES = 5,
-        MENU_NAME = 6, MENU_EDITOR = 7;
+        MENU_NAME = 6, MENU_EDITOR = 7, MENU_HELP = 8;
+    /** The app's own page among mdBun's documents, which the server shows (HELP_URL in server.ts). */
+    private static final String HELP = "/__help/android/README.md";
     /** How an editor is asked to open a file: as Markdown before plain text, to edit before to show. */
     private static final String[] EDITOR_TYPES = {"text/markdown", "text/plain"};
     private static final String[] EDITOR_ACTIONS = {Intent.ACTION_EDIT, Intent.ACTION_VIEW};
@@ -291,6 +294,7 @@ public class MainActivity extends Activity {
         menu.add(0, MENU_BROWSER, 0, "Open in browser");
         menu.add(0, MENU_NAME, 0, "Your name…");
         menu.add(0, MENU_EDITOR, 0, "Editor…");
+        menu.add(0, MENU_HELP, 0, "Help");
         menu.add(0, MENU_LOG, 0, "Server log");
         menu.add(0, MENU_STOP, 0, "Stop mdBun");
         menu.add(0, MENU_LICENCES, 0, "Licences");
@@ -313,6 +317,10 @@ public class MainActivity extends Activity {
                 pickEditor(true, set -> {
                     if (set != null) toast("The Editor button opens a file in " + editorName(set) + ".");
                 });
+                return true;
+            case MENU_HELP:
+                if (ready) web.loadUrl("http://localhost:" + ServerService.PORT + HELP);
+                else toast("Help is shown once mdBun has started.");
                 return true;
             case MENU_LOG:
                 showText("Server log", ServerService.logText());

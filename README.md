@@ -71,7 +71,7 @@ The app carries Bun itself and needs no Termux. It is for 64-bit phones with And
 2. Open it. Android asks you to allow installing apps from your browser (or the app you opened it from); allow it, and go back to install. Google Play Protect may say it doesn't know the app: choose to install anyway.
 3. Open **mdBun**. It asks for **All files access**, which it needs to read and write your Markdown files, and to show a notification while its server runs. It starts on your Documents folder.
 
-A new version installs over the old one in the same way. [android/README.md](android/README.md) says what the app does differently from `md` and how to build it yourself. mdBun also runs [in Termux](MANUAL.md#termux-on-android).
+A new version installs over the old one in the same way. What the app does differently from `md`, and how to build it yourself, is in [the app's own README](android/README.md); on the phone, **Help** in the app's menu (⋮) shows it, and the manual. mdBun also runs [in Termux](MANUAL.md#termux-on-android).
 
 ## Commands
 
