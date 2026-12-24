@@ -1159,6 +1159,113 @@ const HLJS_HEAD = `
 // Mermaid says is wrong under it. The colors follow light and dark, and the diagrams are
 // drawn again when that is switched.
 const MERMAID = "https://cdn.jsdelivr.net/npm/@mermaid-js/mermaid-max@13.0.0/dist/mermaid-max.esm.min.mjs";
+// (String.raw keeps the backslashes of its patterns as written; no backtick and no "${" in it)
+const MERMAID_PLAIN = String.raw`
+      // Mermaid 13 writes some colours of a diagram as CSS that works them out from its other
+      // colours: color-mix(in srgb, …), rgb(from …), hsl(from …) and color(from …), all in the style of the
+      // <svg> itself, as "--_x:var(--mermaid-name, what works it out)". A browser from before the
+      // end of 2023 (Chrome 119; an e-ink tablet's is often older) knows the last two not at all,
+      // one from before 2023's spring not the first either, and draws what has such a colour
+      // black: a pie all black, the words on an arrow black on the dark ground. For such a
+      // browser the colours are worked out here, by the same rules, and written in as plain ones.
+      function plainColors(svg) {
+        var probe = document.createElement("span"), known = {};
+        document.body.appendChild(probe);
+        var decls = (svg.getAttribute("style") || "").split(";");
+        // (split where no bracket is open)
+        function top(s, sep) {
+          var out = [], depth = 0, cur = "";
+          for (var i = 0; i < s.length; i++) {
+            var c = s[i];
+            if (c === "(") depth++; else if (c === ")") depth--;
+            if (depth === 0 && c === sep) { if (cur.trim()) out.push(cur.trim()); cur = ""; } else cur += c;
+          }
+          if (cur.trim()) out.push(cur.trim());
+          return out;
+        }
+        function lin(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+        function gam(c) { return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055; }
+        function unit(x) { return Math.min(Math.max(x, 0), 1); }
+        // (one channel: sums and products of numbers and of r, g, b, alpha, with calc() and clamp())
+        function num(expr, v, names) {
+          if (expr === "none") return 0;
+          if (/[^\d\s.+\-*\/(),e]/.test(expr.replace(/calc|clamp|alpha|[rgbhsl](?![a-z])/g, ""))) throw new Error("not a sum");
+          var js = expr.replace(/calc\(/g, "(");
+          return Function(names[0], names[1], names[2], "alpha", "clamp", "return " + js)(v[0], v[1], v[2], v[3], function (a, x, z) { return Math.min(Math.max(x, a), z); });
+        }
+        // (hue in degrees, saturation and lightness in hundredths, as CSS counts them)
+        function toHsl(c) {
+          var max = Math.max(c[0], c[1], c[2]), min = Math.min(c[0], c[1], c[2]), d = max - min, l = (max + min) / 2, h = 0;
+          var s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+          if (d !== 0) h = max === c[0] ? ((c[1] - c[2]) / d) % 6 : max === c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4;
+          return [(h * 60 + 360) % 360, s * 100, l * 100];
+        }
+        function fromHsl(v) {
+          var h = ((v[0] % 360) + 360) % 360, s = unit(v[1] / 100), l = unit(v[2] / 100);
+          var f = function (n) { var k = (n + h / 30) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+          return [f(0), f(8), f(4)];
+        }
+        // (a colour as [r, g, b, alpha], each from 0 to 1)
+        function color(s) {
+          s = s.trim();
+          var m, t;
+          if (s.indexOf("var(") === 0) {
+            var inner = s.slice(4, -1), k = inner.indexOf(","), name = (k < 0 ? inner : inner.slice(0, k)).trim();
+            if (known[name] != null) return color(known[name]);
+            if (k < 0) throw new Error("not known: " + name);
+            return color(inner.slice(k + 1));
+          }
+          if (s.indexOf("color-mix(") === 0) {
+            var a = top(s.slice(10, -1), ",");
+            if (a.length !== 3 || a[0] !== "in srgb") throw new Error("not a mix in srgb");
+            var parts = a.slice(1).map(function (x) {
+              var w = top(x, " "), p = null;
+              if (/%$/.test(w[w.length - 1])) p = parseFloat(w.pop()) / 100;
+              return [color(w.join(" ")), p];
+            });
+            var p1 = parts[0][1], p2 = parts[1][1];
+            if (p1 == null && p2 == null) p1 = p2 = 0.5; else if (p1 == null) p1 = 1 - p2; else if (p2 == null) p2 = 1 - p1;
+            var sum = p1 + p2, c1 = parts[0][0], c2 = parts[1][0];
+            if (!(sum > 0)) throw new Error("nothing to mix");
+            p1 /= sum; p2 /= sum;
+            var al = c1[3] * p1 + c2[3] * p2;
+            return [0, 1, 2].map(function (i) { return al ? (c1[i] * c1[3] * p1 + c2[i] * c2[3] * p2) / al : 0; }).concat([al * Math.min(sum, 1)]);
+          }
+          if ((m = /^(rgb|hsl|color)\(from /.exec(s))) {
+            t = top(s.slice(m[0].length, -1), " ");
+            var from = color(t.shift()), space = m[1] === "color" ? t.shift() : m[1];
+            var slash = t.indexOf("/"), ch = slash < 0 ? t : t.slice(0, slash), alpha = slash < 0 ? "alpha" : t[slash + 1];
+            if (ch.length !== 3 || !alpha || ["rgb", "hsl", "srgb", "srgb-linear"].indexOf(space) < 0) throw new Error("not known: " + space);
+            var v = from.slice(0, 3), names = space === "hsl" ? ["h", "s", "l"] : ["r", "g", "b"];
+            if (space === "srgb-linear") v = v.map(lin); else if (space === "rgb") v = v.map(function (x) { return x * 255; }); else if (space === "hsl") v = toHsl(v);
+            v.push(from[3]);
+            var got = ch.map(function (e) { return num(e, v, names); });
+            if (space === "srgb-linear") got = got.map(function (x) { return gam(unit(x)); }); else if (space === "rgb") got = got.map(function (x) { return x / 255; }); else if (space === "hsl") got = fromHsl(got);
+            return got.map(unit).concat([unit(num(alpha, v, names))]);
+          }
+          // (any other colour the browser knows itself)
+          if (/var\(|from /.test(s)) throw new Error("not known: " + s);
+          probe.style.color = "";
+          probe.style.color = s;
+          if (!probe.style.color) throw new Error("no colour: " + s);
+          var c = getComputedStyle(probe).color.match(/[\d.]+/g).map(Number);
+          return [c[0] / 255, c[1] / 255, c[2] / 255, c.length > 3 ? c[3] : 1];
+        }
+        // (a colour may lean on one that is written after it: all are known before any is worked out)
+        var at = decls.map(function (d) { var k = d.indexOf(":"); return k < 0 ? null : [d.slice(0, k).trim(), d.slice(k + 1).trim()]; });
+        at.forEach(function (d) { if (d) known[d[0]] = d[1]; });
+        at.forEach(function (d, i) {
+          if (!d || !/color-mix\(|(rgb|hsl|color)\(from /.test(d[1])) return;
+          try {
+            var c = color(d[1]);
+            known[d[0]] = "rgba(" + Math.round(c[0] * 255) + ", " + Math.round(c[1] * 255) + ", " + Math.round(c[2] * 255) + ", " + Math.round(c[3] * 1000) / 1000 + ")";
+            decls[i] = d[0] + ":" + known[d[0]];
+          } catch (err) {} // (left as it is: no worse than before)
+        });
+        svg.setAttribute("style", decls.join(";"));
+        probe.remove();
+      }
+`;
 const MERMAID_HEAD = `
   <script>
     (() => {
@@ -1166,12 +1273,17 @@ const MERMAID_HEAD = `
       const system = matchMedia("(prefers-color-scheme: dark)");
       const dark = () => (root.dataset.theme ? root.dataset.theme === "dark" : system.matches);
       let lib = null, count = 0, turn = Promise.resolve();
+${MERMAID_PLAIN}
+      // (a browser that knows colours worked out from others needs none of that)
+      const plain = !(window.CSS && CSS.supports && CSS.supports("color", "rgb(from red r g b)"));
       async function one(source, into) {
         // (asked first whether it can be read: a failed drawing leaves its own picture of
         // an error behind in the page)
         await lib.parse(source);
         const { svg } = await lib.render("md-mermaid-" + ++count, source);
         into.innerHTML = svg;
+        const drawn = into.querySelector("svg");
+        if (plain && drawn) plainColors(drawn);
       }
       async function draw(within, again) {
         const blocks = [...within.querySelectorAll("pre > code.language-mermaid")];
@@ -1204,6 +1316,7 @@ const MERMAID_HEAD = `
       }
       // (one drawing at a time: Mermaid is set up for one theme at a time)
       window.mdMermaid = (within = document.body, again = false) => (turn = turn.then(() => draw(within, again)).catch(() => {}));
+      window.mdMermaid.plainColors = plainColors; // (to try it in a browser that has no need of it)
       document.addEventListener("DOMContentLoaded", () => {
         window.mdMermaid();
         new MutationObserver(() => window.mdMermaid(document.body, true)).observe(root, { attributes: true, attributeFilter: ["data-theme"] });

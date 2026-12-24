@@ -223,7 +223,7 @@ flowchart LR
 ```
 ````
 
-You say what is connected to what, and Mermaid decides where everything goes, so it suits charts of boxes and arrows and not a drawing with exact places, such as a plot or a Feynman diagram. A formula goes between `$$` in a label in double quotes. The colours follow light and dark. A block Mermaid cannot read stays as written, with what Mermaid says is wrong under it. Mermaid is fetched from a CDN the first time a page has a diagram, and only the parts that kind of diagram needs.
+You say what is connected to what, and Mermaid decides where everything goes, so it suits charts of boxes and arrows and not a drawing with exact places, such as a plot or a Feynman diagram. A formula goes between `$$` in a label in double quotes. The colours follow light and dark. A block Mermaid cannot read stays as written, with what Mermaid says is wrong under it. Mermaid is fetched from a CDN the first time a page has a diagram, and only the parts that kind of diagram needs. Mermaid leaves some of a diagram's colours for the browser to work out from the others, in ways only browsers since the end of 2023 know; in an older one, such as an e-ink tablet's, mdBun works them out itself, so that a pie chart or the words on an arrow in dark mode are not black.
 
 ### Tabs and reloading
 
