@@ -19,7 +19,7 @@ Run `md` on a folder, or open the Android app, and the folder's notes are listed
 * **📂** on any page lists the folder's notes and searches through all of them.
 * **🗑 Delete** moves a note to the trash.
 
-A note is a plain `.md` file in a folder of yours, and mdBun writes nothing into it but what you type. It can have what GitHub's Markdown has (tables, footnotes, alert boxes, highlighted code) and math in TeX. Links between notes work, a note opens where you stopped reading it, and its page reloads when the file changes.
+A note is a plain `.md` file in a folder of yours, and mdBun writes nothing into it but what you type. It can have what GitHub's Markdown has (tables, footnotes, alert boxes, highlighted code, diagrams written for [Mermaid](https://mermaid.js.org)) and math in TeX. Links between notes work, a note opens where you stopped reading it, and its page reloads when the file changes.
 
 ## Reading textbooks
 
@@ -90,7 +90,7 @@ md --name Ann      # name yourself: your changes to a book are marked as yours
 md --editor kate   # name your editor, for the page's Editor button
 ```
 
-The first `md` starts a server on `localhost:3000`, which only your own computer can reach, and opens a tab; later ones open another tab. The server runs until you stop it. Math, code highlighting and the PDF viewer on a phone are loaded from a CDN, so they need an internet connection.
+The first `md` starts a server on `localhost:3000`, which only your own computer can reach, and opens a tab; later ones open another tab. The server runs until you stop it. Math, code highlighting, Mermaid and the PDF viewer on a phone are loaded from a CDN, so they need an internet connection.
 
 ## History
 

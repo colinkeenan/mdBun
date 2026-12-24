@@ -211,6 +211,20 @@ Several equations on one line are parted before any of them is broken: each has 
 
 A formula already in lines (`aligned`, also inside the braces of a system or a `\boxed` frame) has its lines broken the same way. The number is taken from a `\tag{…}` at the formula's end, or from the text pdf2md writes there for GitHub. Formulas near what the window shows are fitted first, the rest while the browser is idle; turning the phone or resizing the window fits them again.
 
+### Diagrams
+
+A block fenced with ```` ```mermaid ```` is drawn as a diagram by [Mermaid](https://mermaid.js.org), as GitHub draws it: a flowchart, a sequence of messages, a timeline, states and the ways between them, and the other kinds Mermaid knows.
+
+````
+```mermaid
+flowchart LR
+    L["Lagrangian"] --> F["Feynman rules"]
+    F --> A["Amplitude $$\mathcal{M}$$"]
+```
+````
+
+You say what is connected to what, and Mermaid decides where everything goes, so it suits charts of boxes and arrows and not a drawing with exact places, such as a plot or a Feynman diagram. A formula goes between `$$` in a label in double quotes. The colours follow light and dark. A block Mermaid cannot read stays as written, with what Mermaid says is wrong under it. Mermaid is fetched from a CDN the first time a page has a diagram, and only the parts that kind of diagram needs.
+
 ### Tabs and reloading
 
 Each file has its own address from its full path, such as `http://localhost:3000/home/me/book/toc.md`, so every tab can show a different file. A tab reloads only when its own file, or an image it shows, changes.

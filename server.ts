@@ -124,6 +124,9 @@ const CSS = `
   pre { padding: 1rem; overflow-x: auto; background: #8881; border-radius: 6px; }
   code { background: #8881; padding: 0.1em 0.3em; border-radius: 4px; }
   pre code, pre code.hljs { background: none; padding: 0; }
+  .mermaid-diagram { margin: 1rem 0; text-align: center; overflow-x: auto; }
+  .mermaid-diagram svg { max-width: 100%; height: auto; }
+  pre .mermaid-error { display: block; margin-top: 0.8rem; padding-top: 0.6rem; border-top: 1px solid #8884; color: var(--a-caution, #cf222e); white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 0.85em; }
   blockquote { margin-left: 0; padding-left: 1rem; border-left: 4px solid #8885; color: #888; }
   table { border-collapse: collapse; }
   th, td { border: 1px solid #8885; padding: 0.4rem 0.8rem; }
@@ -1135,10 +1138,78 @@ const HLJS_HEAD = `
   <script>
     document.addEventListener("DOMContentLoaded", () => {
       if (!window.hljs) return; // CDN unreachable: code stays plain
-      for (const el of document.querySelectorAll('pre code[class*="language-"]')) {
+      for (const el of document.querySelectorAll('pre code[class*="language-"]:not(.language-mermaid)')) {
         hljs.highlightElement(el);
       }
     });
+  </script>`;
+
+// Mermaid draws a diagram from the text in a block fenced with ```mermaid (a flowchart, a
+// sequence, a timeline, …), as GitHub does. The script here is small; Mermaid itself is
+// fetched only when a page has such a block, and of it only the parts for the kinds of
+// diagram the page has (its ESM build loads them as they are needed). The version is pinned
+// for the same reason as KaTeX's. It is the build that sets formulas in labels too
+// ("$$\\frac{1}{2}$$" in a label in double quotes; "mermaid-max": the plain "mermaid" of
+// version 13 leaves them as their TeX), and it fetches what sets them only for a diagram
+// that has one.
+//
+// Each block is replaced by a <div class="mermaid-diagram"> that holds the drawing and keeps
+// the block's text (data-source): one element for one, so the places the live reload finds
+// by counting elements stay right. A block Mermaid cannot read stays as code, with what
+// Mermaid says is wrong under it. The colors follow light and dark, and the diagrams are
+// drawn again when that is switched.
+const MERMAID = "https://cdn.jsdelivr.net/npm/@mermaid-js/mermaid-max@13.0.0/dist/mermaid-max.esm.min.mjs";
+const MERMAID_HEAD = `
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const system = matchMedia("(prefers-color-scheme: dark)");
+      const dark = () => (root.dataset.theme ? root.dataset.theme === "dark" : system.matches);
+      let lib = null, count = 0, turn = Promise.resolve();
+      async function one(source, into) {
+        // (asked first whether it can be read: a failed drawing leaves its own picture of
+        // an error behind in the page)
+        await lib.parse(source);
+        const { svg } = await lib.render("md-mermaid-" + ++count, source);
+        into.innerHTML = svg;
+      }
+      async function draw(within, again) {
+        const blocks = [...within.querySelectorAll("pre > code.language-mermaid")];
+        const drawn = again ? [...within.querySelectorAll(".mermaid-diagram")] : [];
+        if (!blocks.length && !drawn.length) return;
+        try { lib = lib || (await import("${MERMAID}")).default; } catch { return; } // CDN unreachable: the text stays as code
+        lib.initialize({ startOnLoad: false, theme: dark() ? "dark" : "default", fontFamily: "ui-sans-serif, system-ui, sans-serif" });
+        for (const code of blocks) {
+          const pre = code.parentElement, source = code.textContent;
+          pre.nextElementSibling?.matches(".mermaid-error") && pre.nextElementSibling.remove();
+          const fig = document.createElement("div");
+          fig.className = "mermaid-diagram";
+          fig.dataset.source = source;
+          try {
+            await one(source, fig);
+            pre.replaceWith(fig);
+          } catch (err) {
+            document.getElementById("dmd-mermaid-" + count)?.remove();
+            // (inside the block, so that the page has as many elements as it had)
+            const say = document.createElement("span");
+            say.className = "mermaid-error";
+            say.textContent = "Mermaid cannot draw this: " + String((err && err.message) || err).split("\\n").filter(Boolean).slice(0, 4).join("\\n");
+            pre.querySelector(".mermaid-error")?.remove();
+            pre.append(say);
+          }
+        }
+        for (const fig of drawn) {
+          try { await one(fig.dataset.source, fig); } catch {}
+        }
+      }
+      // (one drawing at a time: Mermaid is set up for one theme at a time)
+      window.mdMermaid = (within = document.body, again = false) => (turn = turn.then(() => draw(within, again)).catch(() => {}));
+      document.addEventListener("DOMContentLoaded", () => {
+        window.mdMermaid();
+        new MutationObserver(() => window.mdMermaid(document.body, true)).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+        system.addEventListener("change", () => { if (!root.dataset.theme) window.mdMermaid(document.body, true); });
+      });
+    })();
   </script>`;
 
 // Live reload: the page listens on a Server-Sent Events stream and reloads when told to.
@@ -2530,8 +2601,9 @@ const EDIT_HEAD = String.raw`
             }
             if (math) math.set(shown);
             if (window.hljs) {
-              for (const el of shown.querySelectorAll('pre code[class*="language-"]')) hljs.highlightElement(el);
+              for (const el of shown.querySelectorAll('pre code[class*="language-"]:not(.language-mermaid)')) hljs.highlightElement(el);
             }
+            if (window.mdMermaid) window.mdMermaid(shown);
             shown.scrollTop = atEnd ? shown.scrollHeight : top;
           }
           form.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(show, 200); });
@@ -2615,6 +2687,7 @@ const EDIT_HEAD = String.raw`
             list.append(item);
           }
           if (math) math.set(list);
+          if (window.mdMermaid) window.mdMermaid(list);
           helpBox.showModal();
           list.scrollTop = 0;
         }
@@ -2761,6 +2834,7 @@ const EDIT_HEAD = String.raw`
             delete shown.dataset.error;
             shown.innerHTML = seen.html;
             if (math) math.set(shown);
+            if (window.mdMermaid) window.mdMermaid(shown);
           }
           const later = () => { clearTimeout(timer); timer = setTimeout(show, 250); };
           form.addEventListener("input", later);
@@ -3241,6 +3315,8 @@ function page(
     status?: number;
     math?: boolean;
     code?: boolean;
+    /** It has a diagram written for Mermaid (a block fenced with ```mermaid). */
+    mermaid?: boolean;
     live?: string;
     dir?: boolean;
     /** Show the browse button, starting in this folder (a URL ending in "/"). */
@@ -3266,7 +3342,7 @@ function page(
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(title)}</title>
   <link rel="icon" type="image/svg+xml" href="${opts.book ? bookIconUrl(opts.book) : ICON_URL}">
-  <style>${CSS}</style>${THEME_HEAD}${PDF_HEAD}${opts.place ? PLACE_HEAD : ""}${opts.live ? liveHead(opts.live, opts.dir) : ""}${opts.browse ? BROWSE_HEAD : ""}${opts.edit ? EDIT_HEAD : ""}${opts.math ? KATEX_HEAD : opts.edit ? MATH_LATER : ""}${opts.code ? HLJS_HEAD : ""}
+  <style>${CSS}</style>${THEME_HEAD}${PDF_HEAD}${opts.place ? PLACE_HEAD : ""}${opts.live ? liveHead(opts.live, opts.dir) : ""}${opts.browse ? BROWSE_HEAD : ""}${opts.edit ? EDIT_HEAD : ""}${opts.math ? KATEX_HEAD : opts.edit ? MATH_LATER : ""}${opts.code ? HLJS_HEAD : ""}${opts.mermaid || opts.edit ? MERMAID_HEAD : ""}
 </head>
 <body>
 ${body}
@@ -3695,7 +3771,8 @@ function renderMarkdown(source: string, inner = false) {
   return {
     body: inner ? body : wasShown(body),
     math: stash.length > 0,
-    code: html.includes('<code class="language-'),
+    code: /<code class="language-(?!mermaid")/.test(html),
+    mermaid: html.includes('<code class="language-mermaid"'),
   };
 }
 
@@ -3808,7 +3885,7 @@ async function renderFile(path: string, own = false) {
   const source = await textOf(path);
   const title =
     plainHeading(source.match(/^#\s+(.+)$/m)?.[1] ?? "") || basename(path, extname(path));
-  const { body, math, code } = renderMarkdown(source);
+  const { body, math, code, mermaid } = renderMarkdown(source);
   // A file of a book says in its tab which book it is of: "Contents" is in every one of them.
   const book = await bookOf(dirname(path));
   // (a file that is no chapter of a book may name its type itself, in its first lines)
@@ -3821,6 +3898,7 @@ async function renderFile(path: string, own = false) {
   return page(tab, body, {
     math,
     code,
+    mermaid,
     book: book.title,
     face,
     measure,
@@ -5473,6 +5551,7 @@ const HELP: Record<string, { title: string; items: HelpItem[] }> = {
       { say: "A box: also [!TIP], [!IMPORTANT], [!WARNING], [!CAUTION]", src: "> [!NOTE]\n> Something to notice.", block: true },
       { say: "A footnote: its text goes to the end of the page", src: "A claim.[^1]\n\n[^1]: Where it comes from.", block: true },
       { say: "A block of code, coloured by its language", src: FENCE3 + "python\nprint(\"hello\")\n" + FENCE3, block: true },
+      { say: "A diagram, drawn from its description by Mermaid", src: FENCE3 + "mermaid\nflowchart LR\n    A[Start] --> B{Choice}\n    B -->|yes| C[One way]\n    B -->|no| D[Another]\n" + FENCE3, block: true },
       { say: "A line across the page", src: "---", block: true },
       { say: "An emoji", src: ":smile: :thumbsup: :warning:" },
     ],
