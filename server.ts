@@ -3436,13 +3436,16 @@ function protectMath(src: string) {
     const at = groups[6] as unknown as number; // where the match is: what follows the six groups
     const span = { start: at, end: at + math.length };
     stash.push({ math: shownMath(src, span), change: changeOf(span) });
-    return `ZZMATH${stash.length - 1}ZZ`;
+    // What stands for a formula begins and ends with "$", as the formula does in the file:
+    // whether a "_" or "*" beside it opens or closes emphasis depends on the character next to
+    // it, and beside a letter "$`A`$_, then_" kept its underscores.
+    return `$ZZMATH${stash.length - 1}ZZ$`;
   });
   return { text, stash };
 }
 
 function restoreMath(html: string, stash: Formula[]) {
-  return html.replace(/ZZMATH(\d+)ZZ/g, (_, i) => {
+  return html.replace(/\$ZZMATH(\d+)ZZ\$/g, (_, i) => {
     const { math, change } = stash[Number(i)];
     const { display, open, close } = mathMarks(math);
     const cls =
