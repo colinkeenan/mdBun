@@ -8,8 +8,8 @@ cd "$(dirname "$0")"
 
 # The app's version: raise both for each release (Android installs an update only if its code
 # is higher).
-VERSION_NAME=0.2.3
-VERSION_CODE=5
+VERSION_NAME=0.2.4
+VERSION_CODE=6
 
 SDK=${ANDROID_HOME:-$HOME/Android/Sdk}
 API=35
