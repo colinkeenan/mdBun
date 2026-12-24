@@ -1085,10 +1085,16 @@ const MATH_SCRIPT = String.raw`
         },
         even: even,
         fit: later,
-        // (the size of the text has changed: nothing measured before holds)
+        // (the size of the text has changed: nothing measured before holds. Until a formula
+        // is fitted again it is as one not fitted yet, scrolled in its own place: fitted to
+        // smaller text, it would else reach out of the page and make the page wider than
+        // the window for as long as fitting a long chapter takes)
         refit: function () {
           widths = {};
-          displays.forEach(function (d) { d.natural = undefined; });
+          displays.forEach(function (d) {
+            d.natural = undefined;
+            d.el.classList.remove("eq-ok");
+          });
           later();
         }
       };
