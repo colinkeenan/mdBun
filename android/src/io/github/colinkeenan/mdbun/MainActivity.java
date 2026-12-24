@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
@@ -17,22 +18,34 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.storage.StorageManager;
+import android.os.storage.StorageVolume;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
+import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -49,6 +62,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -58,13 +72,13 @@ import java.util.regex.Pattern;
  * The app's window: mdBun's pages, from its server on the phone (see ServerService), in a
  * browser view of the app's own. First it asks for "all files access", which Bun needs to read
  * and write files by their paths. A Markdown file opened with mdBun from a file manager is
- * shown, and "Open folder…" picks a folder to show, which is then the one mdBun starts on.
+ * shown, and "Open folder…" picks a folder to show (see FolderPicker), which is then the one
+ * mdBun starts on.
  * "Your name…" and "Editor…" set what `md --name` and `md --editor` set on a computer; the
  * editor is another app, or a command that Termux runs. "Help" shows mdBun's own documents,
  * which the app carries: this app's page first, which links to the manual.
  */
 public class MainActivity extends Activity {
-    private static final int PICK_FOLDER = 1;
     private static final int MENU_FOLDER = 1, MENU_BROWSER = 2, MENU_LOG = 3, MENU_STOP = 4, MENU_LICENCES = 5,
         MENU_NAME = 6, MENU_EDITOR = 7, MENU_HELP = 8;
     /** The app's own page among mdBun's documents, which the server shows (HELP_URL in server.ts). */
@@ -305,7 +319,7 @@ public class MainActivity extends Activity {
     public boolean onOptionsItemSelected(MenuItem item) {
         switch (item.getItemId()) {
             case MENU_FOLDER:
-                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_FOLDER);
+                new FolderPicker();
                 return true;
             case MENU_BROWSER:
                 if (web.getUrl() != null) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(web.getUrl())));
@@ -336,22 +350,252 @@ public class MainActivity extends Activity {
         return super.onOptionsItemSelected(item);
     }
 
-    @Override
-    protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        if (request != PICK_FOLDER || result != RESULT_OK || data == null || data.getData() == null) return;
-        String path = null;
-        try {
-            path = volumePath(DocumentsContract.getTreeDocumentId(data.getData()));
-        } catch (Exception e) {
-            // (not a folder of the phone's storage)
-        }
-        if (path == null || !new File(path).isDirectory()) {
-            toast("mdBun can't open that folder: pick one on the phone's storage.");
-            return;
-        }
-        getSharedPreferences("mdbun", MODE_PRIVATE).edit().putString("folder", path).apply();
+    /** Show a folder, and start on it from now on. It is kept among those opened before. */
+    private void openFolder(File dir) {
+        String path = dir.getPath();
+        SharedPreferences prefs = getSharedPreferences("mdbun", MODE_PRIVATE);
+        List<String> before = openedBefore();
+        before.remove(path);
+        before.add(0, path);
+        prefs.edit().putString("folder", path)
+            .putString("folders", String.join("\n", before.subList(0, Math.min(before.size(), 8)))).apply();
         if (ready) open(path);
+    }
+
+    /** The folders opened with "Open folder…", the last one first. */
+    private List<String> openedBefore() {
+        String kept = getSharedPreferences("mdbun", MODE_PRIVATE).getString("folders", homeFolder(this));
+        List<String> all = new ArrayList<>();
+        for (String path : kept.split("\n")) if (!path.isEmpty()) all.add(path);
+        return all;
+    }
+
+    /** The phone's own storage and any card or drive in it: where each is, and what it is called. */
+    private Map<File, String> volumes() {
+        Map<File, String> found = new LinkedHashMap<>();
+        found.put(Environment.getExternalStorageDirectory(), "Internal storage");
+        for (StorageVolume v : getSystemService(StorageManager.class).getStorageVolumes()) {
+            if (v.isPrimary() || !Environment.MEDIA_MOUNTED.equals(v.getState())) continue;
+            File at = Build.VERSION.SDK_INT >= 30 ? v.getDirectory()
+                : v.getUuid() != null ? new File("/storage/" + v.getUuid()) : null;
+            if (at != null && at.isDirectory()) found.put(at, v.getDescription(this));
+        }
+        return found;
+    }
+
+    /** How many Markdown files a folder has in it (not in its folders, and not hidden ones, as the trash's are). */
+    private static int notesIn(File dir) {
+        String[] names = dir.list();
+        int n = 0;
+        if (names != null) {
+            for (String name : names) {
+                String low = name.toLowerCase(java.util.Locale.ROOT);
+                if (!low.startsWith(".") && (low.endsWith(".md") || low.endsWith(".markdown"))) n++;
+            }
+        }
+        return n;
+    }
+
+    /** Smaller and grey: what a row of the folder picker says beside a folder's name. */
+    private static void aside(SpannableStringBuilder to, String text) {
+        int from = to.length();
+        to.append(text);
+        to.setSpan(new RelativeSizeSpan(0.8f), from, to.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        to.setSpan(new ForegroundColorSpan(0xFF888888), from, to.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    /** A row of the folder picker: a folder to go into, the way back up, or a heading. */
+    private static final class Row {
+        static final int FOLDER = 0, UP = 1, HEADING = 2;
+        final int kind;
+        /** Where the row leads. For the way up, null is the first list. */
+        final File dir;
+        final SpannableStringBuilder label;
+
+        Row(int kind, File dir, CharSequence label) {
+            this.kind = kind;
+            this.dir = dir;
+            this.label = new SpannableStringBuilder(label);
+        }
+    }
+
+    /**
+     * "Open folder…": the app's own list of folders. Android's folder picker starts among folders
+     * that it then refuses (Android, Download) and far from any notes; the app, which reads all
+     * files, needs none of its permissions. The first list is of where notes usually are:
+     * Documents, Downloads, the phone's storage and any card's, and the folders opened before.
+     * A folder is gone into by its row and opened with the button; a row says how many notes
+     * its folder has, which are counted behind the list.
+     */
+    private final class FolderPicker {
+        private final Map<File, String> volumes = volumes();
+        private final ArrayAdapter<Row> rows;
+        private final TextView where;
+        private final ListView list;
+        private final AlertDialog dialog;
+        /** The folder whose folders are listed; null for the first list. */
+        private File dir;
+        /** Counts the lists shown, so that notes counted for an earlier one are dropped. */
+        private volatile int shown;
+
+        FolderPicker() {
+            Context c = MainActivity.this;
+            float dp = getResources().getDisplayMetrics().density;
+            where = new TextView(c);
+            where.setTextSize(13);
+            where.setAlpha(0.8f);
+            // (in line with the rows under it)
+            TypedValue start = new TypedValue();
+            int side = getTheme().resolveAttribute(android.R.attr.listPreferredItemPaddingStart, start, true)
+                ? TypedValue.complexToDimensionPixelSize(start.data, getResources().getDisplayMetrics()) : (int) (16 * dp);
+            where.setPadding(side, (int) (10 * dp), side, (int) (6 * dp));
+            rows = new ArrayAdapter<Row>(c, android.R.layout.simple_list_item_1) {
+                @Override
+                public View getView(int at, View old, ViewGroup parent) {
+                    TextView text = (TextView) super.getView(at, old, parent);
+                    text.setText(getItem(at).label);
+                    return text;
+                }
+
+                @Override
+                public boolean areAllItemsEnabled() {
+                    return false;
+                }
+
+                @Override
+                public boolean isEnabled(int at) {
+                    return getItem(at).kind != Row.HEADING;
+                }
+            };
+            list = new ListView(c);
+            list.setAdapter(rows);
+            list.setOnItemClickListener((l, v, at, id) -> show(rows.getItem(at).dir));
+            LinearLayout box = new LinearLayout(c);
+            box.setOrientation(LinearLayout.VERTICAL);
+            // (as tall for a short list as for a long one, so the window doesn't jump)
+            box.setMinimumHeight((int) (getResources().getDisplayMetrics().heightPixels * 0.55));
+            box.addView(where);
+            box.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            dialog = new AlertDialog.Builder(c)
+                .setTitle("Open folder")
+                .setView(box)
+                .setPositiveButton("Open this folder", (d, which) -> openFolder(dir))
+                .setNegativeButton("Cancel", null)
+                .create();
+            // Back goes up a folder, and closes the list only from the first one.
+            dialog.setOnKeyListener((d, key, event) -> {
+                if (key != KeyEvent.KEYCODE_BACK || dir == null) return false;
+                if (event.getAction() == KeyEvent.ACTION_UP) show(above(dir));
+                return true;
+            });
+            dialog.show();
+            show(null);
+        }
+
+        /** The folder above, or null above a storage, where the first list is. */
+        private File above(File of) {
+            return volumes.containsKey(of) ? null : of.getParentFile();
+        }
+
+        /** "Internal storage › Documents › Physics" */
+        private String readable(File of) {
+            String path = of.getPath();
+            for (Map.Entry<File, String> v : volumes.entrySet()) {
+                String top = v.getKey().getPath();
+                if (path.equals(top)) return v.getValue();
+                if (path.startsWith(top + "/")) return v.getValue() + " › " + path.substring(top.length() + 1).replace("/", " › ");
+            }
+            return path;
+        }
+
+        private void show(File to) {
+            dir = to;
+            int now = ++shown;
+            List<Row> all = to == null ? places() : inside(to);
+            rows.clear();
+            rows.addAll(all);
+            list.setSelection(0);
+            where.setText(to == null ? "Go into a folder to open it, or one of its folders." : readable(to) + "\n ");
+            // (the first list is of several folders: none of them is "this folder")
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setVisibility(to != null ? View.VISIBLE : View.GONE);
+            new Thread(() -> count(to, all, now), "mdbun-count").start();
+        }
+
+        /** The first list: where notes usually are, and the folders opened before. */
+        private List<Row> places() {
+            List<Row> all = new ArrayList<>();
+            List<String> listed = new ArrayList<>();
+            File main = Environment.getExternalStorageDirectory();
+            String[][] usual = {{Environment.DIRECTORY_DOCUMENTS, "Documents"}, {Environment.DIRECTORY_DOWNLOADS, "Downloads"}};
+            for (String[] u : usual) {
+                File f = new File(main, u[0]);
+                if (!f.isDirectory()) continue;
+                all.add(new Row(Row.FOLDER, f, "📁  " + u[1]));
+                listed.add(f.getPath());
+            }
+            for (Map.Entry<File, String> v : volumes.entrySet()) {
+                all.add(new Row(Row.FOLDER, v.getKey(), (v.getKey().equals(main) ? "📱  " : "💾  ") + v.getValue()));
+                listed.add(v.getKey().getPath());
+            }
+            String open = homeFolder(MainActivity.this);
+            boolean heading = false;
+            for (String path : openedBefore()) {
+                File f = new File(path);
+                if (listed.contains(path) || !f.isDirectory()) continue;
+                if (!heading) {
+                    Row h = new Row(Row.HEADING, null, "Opened before");
+                    h.label.setSpan(new StyleSpan(Typeface.BOLD), 0, h.label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    h.label.setSpan(new RelativeSizeSpan(0.8f), 0, h.label.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    all.add(h);
+                    heading = true;
+                }
+                Row r = new Row(Row.FOLDER, f, "📁  " + f.getName());
+                aside(r.label, "\n" + readable(f) + (path.equals(open) ? " (open now)" : ""));
+                all.add(r);
+                listed.add(path);
+            }
+            return all;
+        }
+
+        /** A folder's folders, under the way back up. Hidden ones are left out, and Android's own. */
+        private List<Row> inside(File of) {
+            List<Row> all = new ArrayList<>();
+            File up = above(of);
+            all.add(new Row(Row.UP, up, up == null ? "⬆️  Back to the first list" : "⬆️  Up to " + (volumes.containsKey(up) ? volumes.get(up) : up.getName())));
+            File[] in = of.listFiles(File::isDirectory);
+            if (in == null) return all;
+            Arrays.sort(in, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+            for (File f : in) {
+                String name = f.getName();
+                if (name.startsWith(".") || (up == null && name.equals("Android"))) continue;
+                all.add(new Row(Row.FOLDER, f, "📁  " + name));
+            }
+            return all;
+        }
+
+        /** Say how many notes the folder shown has, and each of the folders listed (not on the main thread). */
+        private void count(File here, List<Row> all, int now) {
+            if (here != null) {
+                int n = notesIn(here);
+                boolean none = all.size() == 1;
+                String say = readable(here) + "\n" + (n == 0 ? "No notes" : n == 1 ? "1 note" : n + " notes")
+                    + " in this folder itself" + (none ? ", and no folders" : "");
+                ui.post(() -> {
+                    if (now == shown) where.setText(say);
+                });
+            }
+            for (Row r : all) {
+                if (now != shown) return;
+                if (r.kind != Row.FOLDER) continue;
+                int n = notesIn(r.dir);
+                if (n == 0) continue;
+                ui.post(() -> {
+                    if (now != shown) return;
+                    aside(r.label, "   " + (n == 1 ? "1 note" : n + " notes"));
+                    rows.notifyDataSetChanged();
+                });
+            }
+        }
     }
 
     /** "Your name…": whose the changes made from a page are (as `md --name` sets). */
