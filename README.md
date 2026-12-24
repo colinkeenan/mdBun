@@ -44,7 +44,13 @@ A note is a plain `.md` file in a folder of yours, and mdBun writes nothing into
 
 ![The dialog for correcting an equation](screenshots/equation.png)
 
-The pages shown are from Andrew Turner's lecture notes for [8.321 Quantum Theory I](https://ocw.mit.edu/courses/8-321-quantum-theory-i-fall-2017/) on MIT OpenCourseWare, which are under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+The pages shown above are from Andrew Turner's lecture notes for [8.321 Quantum Theory I](https://ocw.mit.edu/courses/8-321-quantum-theory-i-fall-2017/) on MIT OpenCourseWare, which are under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+
+**Beside the Kindle app**, on the same phone, at Theorem 2 of the first chapter of Sakurai and Napolitano's *Modern Quantum Mechanics*. On the left is the Kindle edition, where the formulas come out much smaller than the text. On the right is mdBun, showing a PDF of the book that I found on the internet, as pdf2md converted it.
+
+<p><img src="screenshots/kindle.png" width="49%" alt="The theorem in the Kindle app: the formulas are much smaller than the text"> <img src="screenshots/kindle-mdbun.png" width="49%" alt="The same theorem in mdBun: the formulas are the size of the text"></p>
+
+The book is under copyright. A page of it is shown only to compare the two displays: see [screenshots/README.md](screenshots/README.md).
 
 ## Install
 
@@ -96,4 +102,4 @@ Copyright (C) 2026 Colin Keenan
 
 mdBun is free software under the GNU Affero General Public License, version 3 or later. It comes with no warranty. See [LICENSE](LICENSE) for the full text.
 
-Three of the screenshots show MIT OpenCourseWare's notes and are under that course's licence instead: see [screenshots/README.md](screenshots/README.md).
+Three of the screenshots show MIT OpenCourseWare's notes and are under that course's licence instead, and two show a page of a book that is under copyright: see [screenshots/README.md](screenshots/README.md).
