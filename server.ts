@@ -3047,8 +3047,10 @@ const PDF_HEAD = `
 // The PDF at /__pdf/<its path>#page=N, drawn by pdf.js (from a CDN, like KaTeX). Every page
 // has its place in one long column from the start, so "#page=N" can be scrolled to at once;
 // only the pages near the window are drawn, and they are dropped again when they are far
-// away, since a textbook has hundreds and a phone little memory.
-const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build";
+// away, since a textbook has hundreds and a phone little memory. pdf.js is built twice: for
+// the browsers of the last years, and ("legacy") for older ones, such as the browser view of
+// an e-ink tablet that gets no updates. The second is tried where the first fails.
+const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38";
 const PDF_VIEWER = `<!doctype html>
 <html lang="en">
 <head>
@@ -3079,9 +3081,19 @@ const PDF_VIEWER = `<!doctype html>
     const note = document.getElementById("note");
     try { document.title = decodeURIComponent(src.split("/").pop()); } catch {}
     try {
-      const pdfjs = await import("${PDFJS}/pdf.min.mjs");
-      pdfjs.GlobalWorkerOptions.workerSrc = "${PDFJS}/pdf.worker.min.mjs";
-      const doc = await pdfjs.getDocument({ url: src }).promise;
+      // (the first build is known not to run without Promise.withResolvers)
+      const builds = Promise.withResolvers ? ["build", "legacy/build"] : ["legacy/build"];
+      let doc;
+      for (const build of builds) {
+        try {
+          const pdfjs = await import("${PDFJS}/" + build + "/pdf.min.mjs");
+          pdfjs.GlobalWorkerOptions.workerSrc = "${PDFJS}/" + build + "/pdf.worker.min.mjs";
+          doc = await pdfjs.getDocument({ url: src }).promise;
+          break;
+        } catch (err) {
+          if (build === builds[builds.length - 1]) throw err;
+        }
+      }
       const size = (await doc.getPage(1)).getViewport({ scale: 1 });
 
       const slots = [];
@@ -3147,7 +3159,9 @@ const PDF_VIEWER = `<!doctype html>
       addEventListener("scroll", show, { passive: true });
     } catch (err) {
       console.error(err);
-      note.textContent = "This PDF could not be shown here (the viewer is loaded from the internet). ";
+      // (why: without a connection the viewer isn't there; otherwise what went wrong in it)
+      const why = navigator.onLine === false ? "the viewer is loaded from the internet" : String(err?.message || err);
+      note.textContent = "This PDF could not be shown here (" + why + "). ";
       const a = document.createElement("a");
       a.href = src;
       a.textContent = "Open the PDF itself";
