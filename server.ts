@@ -126,7 +126,10 @@ const CSS = `
   pre code, pre code.hljs { background: none; padding: 0; }
   .mermaid-diagram { margin: 1rem 0; text-align: center; overflow-x: auto; }
   .mermaid-diagram svg { max-width: 100%; height: auto; }
-  pre .mermaid-error { display: block; margin-top: 0.8rem; padding-top: 0.6rem; border-top: 1px solid #8884; color: var(--a-caution, #cf222e); white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 0.85em; }
+  /* What Mermaid says is wrong with a diagram: in the colour of the code above it, under a
+     red line. Not in red itself: a screen that has only black and white (e-ink) shows red
+     letters as grey ones, hard to read on a dark ground. */
+  pre .mermaid-error { display: block; margin-top: 0.8rem; padding-top: 0.6rem; border-top: 2px solid var(--a-caution, #cf222e); white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 0.85em; }
   blockquote { margin-left: 0; padding-left: 1rem; border-left: 4px solid #8885; color: #888; }
   table { border-collapse: collapse; }
   th, td { border: 1px solid #8885; padding: 0.4rem 0.8rem; }
@@ -1305,7 +1308,9 @@ ${MERMAID_PLAIN}
             // (inside the block, so that the page has as many elements as it had)
             const say = document.createElement("span");
             say.className = "mermaid-error";
-            say.textContent = "Mermaid cannot draw this: " + String((err && err.message) || err).split("\\n").filter(Boolean).slice(0, 4).join("\\n");
+            const lead = document.createElement("b");
+            lead.textContent = "Mermaid cannot draw this: ";
+            say.append(lead, String((err && err.message) || err).split("\\n").filter(Boolean).slice(0, 4).join("\\n"));
             pre.querySelector(".mermaid-error")?.remove();
             pre.append(say);
           }
