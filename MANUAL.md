@@ -59,6 +59,8 @@ Places are kept by the browser, in its storage for `localhost:3000`, not in the 
 
 Pages follow the system's light or dark setting. The ☀️/🌙 button switches, for every tab, and the choice is remembered. Switching back to what the system uses makes pages follow the system again.
 
+**The size of the text** is your browser's to set, with its zoom (Ctrl + and Ctrl − on a computer). The Android app has **Text size…** in its menu (⋮) for it: the text, its formulas and the width of its lines grow and shrink together, the buttons stay as they are, and the size is remembered for every page.
+
 ### Editing
 
 The ✏️ button turns editing on for the tab and shows a bar of buttons. Every change is written to the `.md` file itself; the page then reloads and flashes what changed.

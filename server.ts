@@ -69,9 +69,17 @@ const CSS = `
   body { background: Canvas; color: CanvasText; }
   /* (a word longer than a line, such as a web address on a phone, is broken: the page is
      not made wider than the window for it) */
-  /* (as wide as the lines of the book's PDF, where pdf2md has measured them: see measureOf) */
-  body { max-width: var(--measure, 760px); margin: 2rem auto; padding: 0 1rem;
-         font: 16px/1.6 "mdBun Greek", system-ui, sans-serif; overflow-wrap: break-word; }
+  /* (as wide as the lines of the book's PDF, where pdf2md has measured them: see measureOf)
+     The size of the text can be set (--text on <html>, 1 if not: see mdTextSize in
+     THEME_HEAD). The prose takes it, and with the prose what is sized by it: its formulas,
+     and the width of its lines, so that they break where they did. The buttons and the
+     dialogs' own words, sized in rem, stay as they are: smaller text is not to make them
+     harder to press. */
+  :root { --line: calc(var(--measure, 47.5rem) * var(--text, 1)); }
+  body { max-width: var(--line); margin: 2rem auto; padding: 0 1rem;
+         font: calc(1rem * var(--text, 1))/1.6 "mdBun Greek", system-ui, sans-serif; overflow-wrap: break-word; }
+  /* (paper is not the screen the size was set for) */
+  @media print { :root { --text: 1 !important; } }
   /* The types of a book (see FACES), and Greek letters for the system's type: in many a
      sans-serif type ν is v with a curve, not to be told apart at the size of text. */
   @font-face { font-family: "mdBun Greek"; font-style: normal; font-weight: 400 700;
@@ -105,9 +113,9 @@ const CSS = `
      sets formulas at 1.21em of the text, 18px × 1.21 = 21.78px, whose figures are 0.666em tall;
      CMU Serif's are 0.666em too, so its prose is the formulas' size and they are set at 1em;
      STIX Two Text's are 0.644em, so its prose is 22.5px and its formulas 0.644/0.666 = 0.967em
-     of it. Formulas keep the size they had, the prose takes theirs: 2 and $2$ look alike) */
-  :root[data-face="stix"] body { font-family: "STIX Two Text", serif; font-size: 22.5px; }
-  :root[data-face="cmu"] body { font-family: "TeX Greek", "CMU Serif", serif; font-size: 21.78px; }
+     of it. (In rem, of 16px: 21.78px is 1.36125rem and 22.5px is 1.40625rem.) Formulas keep the size they had, the prose takes theirs: 2 and $2$ look alike) */
+  :root[data-face="stix"] body { font-family: "STIX Two Text", serif; font-size: calc(1.40625rem * var(--text, 1)); }
+  :root[data-face="cmu"] body { font-family: "TeX Greek", "CMU Serif", serif; font-size: calc(1.36125rem * var(--text, 1)); }
   /* A paragraph the book's PDF sets in (pdf2md's line <!-- pdf2md:indent --> above it): its
      first line set in as far as the book's (book.md's <!-- pdf2md:indent 1.05em -->) */
   p.indent { text-indent: var(--indent, 1.5em); }
@@ -258,11 +266,11 @@ const CSS = `
              border-radius: 6px; box-shadow: 0 2px 10px #0003; }
   .was-tip.matched { border-color: var(--a-tip); }
   .was-tip .was-shown { margin-top: 0.3rem; padding-top: 0.3rem; border-top: 1px solid #8884;
-                        font: 16px/1.6 system-ui, sans-serif; white-space: normal;
+                        font: calc(1rem * var(--text, 1))/1.6 system-ui, sans-serif; white-space: normal;
                         overflow-wrap: normal; overflow-x: auto; }
   .was-tip .was-shown .math.display { margin: 0.2rem 0; }
   /* (a displayed equation is compared with one as wide as the page's) */
-  .was-tip.wide { max-width: min(var(--measure, 760px), calc(100vw - 1rem)); }
+  .was-tip.wide { max-width: min(var(--line), calc(100vw - 1rem)); }
   @media print { .was-tip { display: none; } }
   :root[data-edit] details.mine, :root[data-edit] .alert { cursor: pointer; }
   :root[data-edit] details.mine:hover, :root[data-edit] .alert:hover {
@@ -340,11 +348,11 @@ const CSS = `
   .tex-b, .tex-c, .tex-d { color: #888; }
   /* A note in its dialog: under the words, the note as it will look on the page (.edit-shown),
      as wide as the page's text where the window has the room for it. */
-  .edit-dialog.noting { width: min(calc(var(--measure, 760px) + 2rem + 2px), calc(100vw - 2rem)); }
+  .edit-dialog.noting { width: min(calc(var(--line) + 2rem + 2px), calc(100vw - 2rem)); }
   .edit-shown { max-height: 40vh; overflow: auto; margin-bottom: 0.6rem; }
   /* A table in its dialog: as wide as the page's text where the window has the room, its style
      under "Styling", and under the boxes the table as it will look */
-  .edit-dialog.tabling { width: min(calc(var(--measure, 760px) + 2rem + 2px), calc(100vw - 2rem)); }
+  .edit-dialog.tabling { width: min(calc(var(--line) + 2rem + 2px), calc(100vw - 2rem)); }
   .edit-style textarea { width: 100%; box-sizing: border-box; font: 0.85rem/1.4 ui-monospace, monospace; }
   .edit-hint { margin: 0.4rem 0; font-size: 0.85rem; opacity: 0.8; }
   .edit-table-shown { max-height: 40vh; overflow: auto; margin: 0.6rem 0; padding: 0.3rem 0;
@@ -371,7 +379,7 @@ const CSS = `
   .edit-dialog.full .edit-title { grid-area: title; }
   .edit-dialog.full .edit-code { grid-area: body; }
   .edit-dialog.full .edit-code textarea { height: 100%; resize: none; }
-  .edit-dialog.full .edit-shown { grid-area: shown; max-height: none; width: 100%; max-width: var(--measure, 760px);
+  .edit-dialog.full .edit-shown { grid-area: shown; max-height: none; width: 100%; max-width: var(--line);
                                   justify-self: center; }
   .edit-dialog.full .edit-marker { grid-area: marker; }
   .edit-dialog.full .edit-error { grid-area: error; }
@@ -379,11 +387,11 @@ const CSS = `
   @media (min-width: 1200px) {
     .edit-dialog.full form { grid-template: "head head" auto "title shown" auto "body shown" minmax(0, 1fr)
                                             "marker marker" auto "error error" auto
-                                            "actions actions" auto / minmax(22rem, 1fr) minmax(0, var(--measure, 760px)); }
+                                            "actions actions" auto / minmax(22rem, 1fr) minmax(0, var(--line)); }
     .edit-dialog.full .edit-shown { margin: 0.3rem 0 0.6rem; }
   }
   /* Help for writing a note: each example as typed beside it as it looks; a click puts it in. */
-  .edit-dialog.edit-help { width: min(calc(var(--measure, 760px) + 12rem), calc(100vw - 2rem));
+  .edit-dialog.edit-help { width: min(calc(var(--line) + 12rem), calc(100vw - 2rem));
                            height: calc(100dvh - 4rem); max-height: none; overflow: hidden; box-sizing: border-box; }
   .edit-help form { display: flex; flex-direction: column; height: 100%; }
   .edit-help-list { flex: 1; min-height: 0; overflow: hidden auto; }
@@ -1072,7 +1080,13 @@ const MATH_SCRIPT = String.raw`
           ruler.textContent = "";
         },
         even: even,
-        fit: later
+        fit: later,
+        // (the size of the text has changed: nothing measured before holds)
+        refit: function () {
+          widths = {};
+          displays.forEach(function (d) { d.natural = undefined; });
+          later();
+        }
       };
       // The widths are those of KaTeX's fonts: not before they are there. (Laying the page
       // out makes the browser fetch them; fonts that come later are fitted to again.)
@@ -1529,7 +1543,39 @@ const THEME_HEAD = `
     (() => {
       const KEY = "md-theme", root = document.documentElement;
       const system = matchMedia("(prefers-color-scheme: dark)");
-      const get = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
+      const get = (key = KEY) => { try { return localStorage.getItem(key); } catch { return null; } };
+      // The size of the text: a percentage of what it is otherwise, kept under "md-size" as
+      // the theme is kept, and set on <html> as --text (see CSS): the prose, its formulas and
+      // the width of its lines take it together. A browser has its own zoom; the Android app
+      // has none, so its "Text size…" writes the percentage and calls mdTextSize (see
+      // MainActivity.java). What is at the top of the window stays there, and the displayed
+      // formulas are fitted again to their lines.
+      const SIZE = "md-size";
+      let turns = 0;
+      window.mdTextSize = () => {
+        const n = Math.round(Number(get(SIZE)));
+        const size = n >= 50 && n <= 300 && n !== 100 ? String(n / 100) : "";
+        if (root.style.getPropertyValue("--text") === size) return;
+        // (the place: the first block that reaches into the window, and how far down it the
+        // window's top is; the buttons and dialogs, which have no place in the page, are none)
+        const high = (el) => { const r = el.getBoundingClientRect(); return r.height > 0 && r.bottom > 0 ? r : null; };
+        const mark = document.body && scrollY > 0 ? [...document.body.children].find((el) => el.offsetParent && high(el)) : null;
+        const part = mark ? -high(mark).top / high(mark).height : 0;
+        if (size) root.style.setProperty("--text", size); else root.style.removeProperty("--text");
+        const back = () => { const r = mark.getBoundingClientRect(); scrollBy(0, r.top + part * r.height); };
+        if (mark) back();
+        if (!window.mdMath) return;
+        window.mdMath.refit();
+        // (and once more when the formulas above it have been fitted, which moves it a little)
+        const turn = ++turns;
+        let tries = 0;
+        const fitted = () => {
+          if (turn !== turns || !mark || !mark.isConnected) return;
+          if (root.dataset.mathFit === "done" || ++tries > 50) back(); else setTimeout(fitted, 100);
+        };
+        setTimeout(fitted, 250);
+      };
+      window.mdTextSize();
       function apply(theme) {
         if (theme) root.dataset.theme = theme; else delete root.dataset.theme;
         // highlight.js themes are picked by their media attribute, not by CSS selectors.
@@ -1549,7 +1595,10 @@ const THEME_HEAD = `
           apply(keep ? next : null);
         });
       });
-      addEventListener("storage", (e) => { if (e.key === KEY) apply(e.newValue); });
+      addEventListener("storage", (e) => {
+        if (e.key === KEY) apply(e.newValue);
+        if (e.key === SIZE) window.mdTextSize();
+      });
     })();
   </script>`;
 
@@ -3864,7 +3913,8 @@ function indentOf(top: string): string | undefined {
 /** The style of <html>: how wide the page's lines are and how far its paragraphs are set in. */
 function htmlStyle(opts: { measure?: number; indent?: string }): string {
   const parts = [
-    opts.measure ? `--measure: ${opts.measure}px` : "",
+    // (in rem, of 16px, as the type's size is: see CSS)
+    opts.measure ? `--measure: ${Math.round((opts.measure / 16) * 1e4) / 1e4}rem` : "",
     opts.indent ? `--indent: ${opts.indent}` : "",
   ].filter(Boolean);
   return parts.length ? ` style="${parts.join("; ")}"` : "";

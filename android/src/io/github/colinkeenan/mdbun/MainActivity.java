@@ -35,6 +35,7 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -75,12 +76,13 @@ import java.util.regex.Pattern;
  * shown, and "Open folder…" picks a folder to show (see FolderPicker), which is then the one
  * mdBun starts on.
  * "Your name…" and "Editor…" set what `md --name` and `md --editor` set on a computer; the
- * editor is another app, or a command that Termux runs. "Help" shows mdBun's own documents,
+ * editor is another app, or a command that Termux runs. "Text size…" sets how large the
+ * pages' text is. "Help" shows mdBun's own documents,
  * which the app carries: this app's page first, which links to the manual.
  */
 public class MainActivity extends Activity {
     private static final int MENU_FOLDER = 1, MENU_BROWSER = 2, MENU_LOG = 3, MENU_STOP = 4, MENU_LICENCES = 5,
-        MENU_NAME = 6, MENU_EDITOR = 7, MENU_HELP = 8;
+        MENU_NAME = 6, MENU_EDITOR = 7, MENU_HELP = 8, MENU_SIZE = 9;
     /** The app's own page among mdBun's documents, which the server shows (HELP_URL in server.ts). */
     private static final String HELP = "/__help/android/README.md";
     /** How an editor is asked to open a file: as Markdown before plain text, to edit before to show. */
@@ -305,6 +307,7 @@ public class MainActivity extends Activity {
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
         menu.add(0, MENU_FOLDER, 0, "Open folder…");
+        menu.add(0, MENU_SIZE, 0, "Text size…");
         menu.add(0, MENU_BROWSER, 0, "Open in browser");
         menu.add(0, MENU_NAME, 0, "Your name…");
         menu.add(0, MENU_EDITOR, 0, "Editor…");
@@ -323,6 +326,9 @@ public class MainActivity extends Activity {
                 return true;
             case MENU_BROWSER:
                 if (web.getUrl() != null) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(web.getUrl())));
+                return true;
+            case MENU_SIZE:
+                askTextSize();
                 return true;
             case MENU_NAME:
                 askName();
@@ -596,6 +602,80 @@ public class MainActivity extends Activity {
                 });
             }
         }
+    }
+
+    /**
+     * "Text size…": how large the pages' text is, as a percentage of what it is otherwise. A
+     * browser has its own zoom for this, and the app's browser view has none. (Android's text
+     * zoom for a browser view enlarges the letters only, which takes formulas apart.) The pages
+     * do it themselves: they keep the percentage under "md-size" and size their prose, its
+     * formulas and the width of its lines by it (see mdTextSize in server.ts). So it is written
+     * there, and the page shown is told. The list is at the foot of the window, with the page
+     * in view above it, which changes at each press.
+     */
+    private void askTextSize() {
+        if (!ready) {
+            toast("The text size is set once mdBun has started.");
+            return;
+        }
+        web.evaluateJavascript(
+            "(function(){try{return Number(localStorage.getItem('md-size'))||100}catch(e){return 100}})()",
+            kept -> {
+                int now = 100;
+                try {
+                    now = Math.round(Float.parseFloat(kept));
+                } catch (Exception e) {
+                    // (no number: as if none were kept)
+                }
+                showTextSize(Math.max(TEXT_MIN, Math.min(TEXT_MAX, now)));
+            });
+    }
+
+    private static final int TEXT_MIN = 50, TEXT_MAX = 200, TEXT_STEP = 10;
+
+    private void showTextSize(int from) {
+        int[] size = {from};
+        float dp = getResources().getDisplayMetrics().density;
+        Button smaller = new Button(this), larger = new Button(this);
+        smaller.setText("A −");
+        larger.setText("A +");
+        smaller.setTextSize(15);
+        larger.setTextSize(20);
+        TextView shown = new TextView(this);
+        shown.setTextSize(20);
+        shown.setGravity(Gravity.CENTER);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding((int) (20 * dp), (int) (8 * dp), (int) (20 * dp), 0);
+        int wrap = ViewGroup.LayoutParams.WRAP_CONTENT;
+        row.addView(smaller, new LinearLayout.LayoutParams(0, wrap, 1));
+        row.addView(shown, new LinearLayout.LayoutParams(0, wrap, 1));
+        row.addView(larger, new LinearLayout.LayoutParams(0, wrap, 1));
+        Consumer<Integer> set = n -> {
+            size[0] = Math.max(TEXT_MIN, Math.min(TEXT_MAX, n));
+            shown.setText(size[0] + "%");
+            smaller.setEnabled(size[0] > TEXT_MIN);
+            larger.setEnabled(size[0] < TEXT_MAX);
+            web.evaluateJavascript("(function(n){try{n==100?localStorage.removeItem('md-size')"
+                + ":localStorage.setItem('md-size',String(n))}catch(e){}"
+                + "if(window.mdTextSize)mdTextSize()})(" + size[0] + ")", null);
+        };
+        smaller.setOnClickListener(v -> set.accept(size[0] - TEXT_STEP));
+        larger.setOnClickListener(v -> set.accept(size[0] + TEXT_STEP));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle("Text size")
+            .setView(row)
+            .setPositiveButton("Done", null)
+            .setNeutralButton("Usual size", null)
+            .create();
+        dialog.getWindow().setGravity(Gravity.BOTTOM);
+        dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        dialog.show();
+        // (stays open: the button's own listener would close it)
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> set.accept(100));
+        shown.setText(from + "%");
+        smaller.setEnabled(from > TEXT_MIN);
+        larger.setEnabled(from < TEXT_MAX);
     }
 
     /** "Your name…": whose the changes made from a page are (as `md --name` sets). */
