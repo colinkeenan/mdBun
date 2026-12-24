@@ -37,7 +37,7 @@ Install it with `adb install -r android/build/mdbun.apk`, or copy it to the phon
 Raise `VERSION_NAME` and `VERSION_CODE` at the top of `build.sh` (Android installs an update only if its code is higher), build, and attach the APK to a GitHub release named for it:
 
 ```bash
-gh release create android-v0.2.2 android/build/mdbun.apk --title "mdBun for Android 0.2.2"
+gh release create android-v0.2.3 android/build/mdbun.apk --title "mdBun for Android 0.2.3"
 ```
 
 The README's install steps point to the latest release.
