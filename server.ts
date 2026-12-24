@@ -278,6 +278,10 @@ const CSS = `
   /* (an equation in a note opens the note, so it is not outlined by itself) */
   :root[data-edit] :is(details.mine, .alert) .math[data-i]:hover { outline: none; }
   .edit-delete { color: var(--a-caution); }
+  /* A dialog's own words keep their size when the size of the text is set (--text: see
+     body), as the buttons do; what it shows as it will look on the page takes the text's. */
+  dialog { font-size: calc(1em / var(--text, 1)); }
+  .edit-preview, .edit-shown, .edit-table-shown, .edit-help-shown { font-size: calc(1em * var(--text, 1)); }
   .edit-dialog { width: min(42rem, calc(100vw - 2rem)); box-sizing: border-box; padding: 1rem;
                  border: 1px solid #8885; border-radius: 8px; background: Canvas; color: CanvasText; }
   .edit-dialog::backdrop { background: #0006; }
